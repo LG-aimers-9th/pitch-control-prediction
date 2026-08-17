@@ -1,0 +1,23 @@
+.DS_Store
+.ipynb_checkpoints/
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# 대회 원본과 교육 자료는 상위 폴더에만 보관
+data/
+open/
+공지/
+공지/
+강의자료/
+강의자료/
+tmp/
+
+models/*
+!models/.gitkeep
+outputs/*
+!outputs/.gitkeep
+submissions/*.zip
+submissions/*.csv
+!submissions/README.md

@@ -1,0 +1,20 @@
+project_name: lg_aimers_pitch_control
+seed: 42
+
+paths:
+  data_dir: ../data
+  train: ../data/train.csv
+  test: ../data/test.csv
+  sample_submission: ../data/sample_submission.csv
+  trackman: ../data/trackman_history.csv
+  model_dir: models
+  output_dir: outputs
+  submission_dir: submissions
+
+columns:
+  id: row_id
+  target: control_success
+
+validation:
+  train_seasons: [2019, 2020, 2021, 2022, 2023]
+  valid_season: 2024
