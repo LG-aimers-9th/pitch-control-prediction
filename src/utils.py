@@ -1,7 +1,9 @@
-"""데이터 로드와 기본 검증 함수."""
+"""데이터 로딩, 평가, 실험 기록과 제출 검증 공통 함수."""
 
 from pathlib import Path
+import random
 
+import numpy as np
 import pandas as pd
 
 
@@ -9,8 +11,12 @@ ID_COL = "row_id"
 TARGET_COL = "control_success"
 
 
+def set_seed(seed=42):
+    random.seed(seed)
+    np.random.seed(seed)
+
+
 def find_data_dir(project_root):
-    """현재 배치와 open.zip 원형 배치를 모두 지원한다."""
     project_root = Path(project_root)
     candidates = [
         project_root / "data",
@@ -44,9 +50,28 @@ def validate_schema(train, test, sample):
         raise ValueError("sample_submission과 test의 row_id 순서가 다릅니다.")
 
 
-def time_holdout_split(train, valid_season=2024):
-    train_part = train.loc[train["season"] < valid_season].copy()
-    valid_part = train.loc[train["season"] == valid_season].copy()
-    if train_part.empty or valid_part.empty:
-        raise ValueError("시간 분할 결과가 비어 있습니다.")
-    return train_part, valid_part
+def brier_score(y_true, y_prob):
+    y_true = np.asarray(y_true, dtype=float)
+    y_prob = np.clip(np.asarray(y_prob, dtype=float), 0.0, 1.0)
+    return float(np.mean((y_prob - y_true) ** 2))
+
+
+def brier_skill_score(y_true, y_prob):
+    y_true = np.asarray(y_true, dtype=float)
+    reference_rate = float(np.mean(y_true))
+    reference_brier = reference_rate * (1.0 - reference_rate)
+    if reference_brier == 0:
+        raise ValueError("정답이 하나의 클래스뿐이라 기준 Brier Score가 0입니다.")
+    score = 100000.0 * (1.0 - brier_score(y_true, y_prob) / reference_brier)
+    return max(0.0, float(score))
+
+
+def validate_submission(submission, test):
+    if list(submission.columns) != [ID_COL, TARGET_COL]:
+        raise ValueError("제출 컬럼이 올바르지 않습니다.")
+    if not submission[ID_COL].equals(test[ID_COL]):
+        raise ValueError("제출 row_id 또는 순서가 test와 다릅니다.")
+    prob = submission[TARGET_COL]
+    if prob.isna().any() or not prob.between(0, 1).all():
+        raise ValueError("제출 확률에 NaN 또는 0~1 범위 밖 값이 있습니다.")
+    return True

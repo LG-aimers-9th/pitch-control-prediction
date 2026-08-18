@@ -1,0 +1,27 @@
+{
+  "python.defaultInterpreterPath": "/opt/anaconda3/bin/python",
+  "python.condaPath": "/opt/anaconda3/bin/conda",
+  "python-envs.defaultEnvManager": "ms-python.python:conda",
+  "python-envs.defaultPackageManager": "ms-python.python:conda",
+  "python.terminal.activateEnvironment": true,
+  "jupyter.jupyterServerType": "local",
+  "jupyter.askForKernelRestart": false,
+  "files.watcherExclude": {
+    "**/data/**": true,
+    "**/models/**": true,
+    "**/outputs/**": true,
+    "**/venv/**": true
+  },
+  "search.exclude": {
+    "**/data": true,
+    "**/models": true,
+    "**/outputs": true,
+    "**/venv": true
+  },
+  "python.analysis.exclude": [
+    "data",
+    "models",
+    "outputs",
+    "venv"
+  ]
+}

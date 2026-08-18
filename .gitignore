@@ -1,4 +1,5 @@
 .DS_Store
+.idea/
 .ipynb_checkpoints/
 __pycache__/
 *.py[cod]
@@ -14,8 +15,6 @@ open/
 강의자료/
 tmp/
 
-models/*
-!models/.gitkeep
 outputs/*
 !outputs/.gitkeep
 submissions/*.zip
