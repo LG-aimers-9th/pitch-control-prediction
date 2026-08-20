@@ -1,25 +1,164 @@
+import json
+
 import numpy as np
 import pandas as pd
+import pytest
 
-from src.modeling import blend_predictions, make_temporal_folds
-from src.utils import brier_score, brier_skill_score, validate_submission
-
-
-def test_metrics():
-    y = np.array([0, 1, 0, 1])
-    assert brier_score(y, y) == 0.0
-    assert brier_skill_score(y, y) == 100000.0
-    assert np.isclose(brier_skill_score(y, np.full(len(y), y.mean())), 0.0)
+from src.features import build_features
+from src.modeling import blend_predictions, make_temporal_folds, time_holdout_split
+from src.utils import (EXPERIMENT_COLUMNS, brier_score, brier_skill_score,
+                       evaluate_predictions, make_calibration_table,
+                       record_experiment, save_submission, summarize_fold_scores,
+                       validate_prediction_inputs, validate_submission)
 
 
+# 테스트용 원본 피처 데이터 생성
+def make_feature_frame(row_ids=("a", "b")):
+    return pd.DataFrame({
+        "row_id": row_ids, "balls_before": [3, 1], "strikes_before": [2, 1],
+        "num_runners_on": [0, 2], "runner_on_2b": [0, 1], "runner_on_3b": [0, 0],
+        "score_diff_pitcher_team": [-1, 3], "inning": [8, 4],
+        "asof_pitcher_n": [10, 20], "asof_batter_n": [5, 15],
+        "asof_pitcher_prev1_game_success_rate": [0.7, 0.4],
+        "asof_pitcher_prev5_game_success_rate": [0.5, 0.5],
+        "pitcher_hand": ["R", "L"], "batter_hand": ["R", "R"],
+    })
+
+
+# 완벽한 예측과 평균 상수 예측의 Brier 계열 지표 확인
+def test_brier_metrics():
+    y_true = np.array([0, 1, 0, 1])
+    assert brier_score(y_true, y_true) == 0.0
+    assert brier_skill_score(y_true, y_true) == 100000.0
+    assert np.isclose(brier_skill_score(y_true, np.full(len(y_true), y_true.mean())), 0.0)
+
+
+# 공통 평가 함수의 네 가지 지표 반환 확인
+def test_evaluate_predictions_returns_common_metrics():
+    scores = evaluate_predictions([0, 1, 0, 1], [0.1, 0.9, 0.2, 0.8])
+    assert set(scores) == {"brier", "bss", "log_loss", "roc_auc"}
+    assert all(np.isfinite(value) for value in scores.values())
+
+
+# 잘못된 예측 입력과 단일 클래스 거부 확인
+def test_prediction_validation_errors():
+    with pytest.raises(ValueError, match="0~1"):
+        validate_prediction_inputs([0, 1], [0.2, 1.2])
+    with pytest.raises(ValueError, match="길이"):
+        validate_prediction_inputs([0, 1], [0.2])
+    with pytest.raises(ValueError, match="NaN 또는 무한대"):
+        validate_prediction_inputs([0, 1], [0.2, np.nan])
+    with pytest.raises(ValueError, match="하나의 클래스"):
+        evaluate_predictions([1, 1], [0.8, 0.9])
+
+
+# Calibration Curve 구간 통계 생성 확인
+def test_calibration_table():
+    table = make_calibration_table([0, 1, 0, 1], [0.1, 0.4, 0.6, 0.9], n_bins=2)
+    assert list(table.columns) == ["bin", "count", "mean_predicted_probability", "observed_success_rate"]
+    assert table["count"].sum() == 4
+
+
+# Fold별 점수 평균과 표준편차 집계 확인
+def test_fold_score_summary():
+    scores = [{"brier": 0.2, "roc_auc": 0.7}, {"brier": 0.1, "roc_auc": 0.9}]
+    summary = summarize_fold_scores(scores)
+    assert summary["folds"] == scores
+    assert np.isclose(summary["mean"]["brier"], 0.15)
+    assert np.isclose(summary["std"]["roc_auc"], 0.1)
+
+
+# 시간 Fold의 미래 데이터 제외 확인
 def test_temporal_folds_only_use_past():
-    df = pd.DataFrame({"season": [2019, 2020, 2021, 2022, 2023]})
-    for train_idx, valid_idx in make_temporal_folds(df):
-        assert df.iloc[train_idx]["season"].max() < df.iloc[valid_idx]["season"].min()
+    frame = pd.DataFrame({"season": [2019, 2020, 2021, 2022, 2023]})
+    for train_idx, valid_idx in make_temporal_folds(frame):
+        assert frame.iloc[train_idx]["season"].max() < frame.iloc[valid_idx]["season"].min()
 
 
-def test_blend_and_submission():
-    pred = blend_predictions([0.2, 0.8], [0.4, 0.6], 0.5)
+# 시간 Fold의 누락 시즌과 잘못된 행 순서 감지 확인
+def test_temporal_fold_errors():
+    with pytest.raises(ValueError, match="데이터에 없습니다"):
+        make_temporal_folds(pd.DataFrame({"season": [2019, 2020, 2022]}), (2021,))
+    with pytest.raises(ValueError, match="오름차순"):
+        make_temporal_folds(pd.DataFrame({"season": [2019, 2021, 2020]}), (2021,))
+
+
+# 2024년 홀드아웃과 이전 시즌 학습 분리 확인
+def test_time_holdout_split():
+    frame = pd.DataFrame({"season": [2022, 2023, 2024], "value": [1, 2, 3]})
+    train, valid = time_holdout_split(frame)
+    assert train["season"].tolist() == [2022, 2023]
+    assert valid["season"].tolist() == [2024]
+    assert train.index.tolist() == [0, 1] and valid.index.tolist() == [2]
+
+
+# 피처 생성 후 행·식별자 순서와 원본 불변 확인
+def test_feature_generation_integrity():
+    source = make_feature_frame()
+    original = source.copy(deep=True)
+    featured = build_features(source, "engineered")
+    assert len(featured) == len(source)
+    assert featured["row_id"].tolist() == source["row_id"].tolist()
+    pd.testing.assert_frame_equal(source, original)
+
+
+# train과 test의 동일 피처 컬럼 생성 확인
+def test_train_and_test_receive_same_features():
+    train = build_features(make_feature_frame(("train-a", "train-b")), "engineered")
+    test = build_features(make_feature_frame(("test-a", "test-b")), "engineered")
+    assert train.columns.tolist() == test.columns.tolist()
+
+
+# 정상 앙상블과 오류 입력 처리 확인
+def test_blend_predictions_and_errors():
+    np.testing.assert_allclose(blend_predictions([0.2, 0.8], [0.4, 0.6]), [0.3, 0.7])
+    with pytest.raises(ValueError, match="가중치"):
+        blend_predictions([0.2], [0.4], 1.1)
+    with pytest.raises(ValueError, match="길이"):
+        blend_predictions([0.2], [0.4, 0.6])
+
+
+# 정상 제출과 잘못된 제출 형식 처리 확인
+def test_submission_validation():
     test = pd.DataFrame({"row_id": ["a", "b"]})
-    submission = pd.DataFrame({"row_id": ["a", "b"], "control_success": pred})
-    assert validate_submission(submission, test)
+    valid = pd.DataFrame({"row_id": ["a", "b"], "control_success": [0.3, 0.7]})
+    assert validate_submission(valid, test)
+    with pytest.raises(ValueError, match="컬럼"):
+        validate_submission(pd.DataFrame({"row_id": ["a", "b"], "prediction": [0.3, 0.7]}), test)
+    with pytest.raises(ValueError, match="row_id"):
+        validate_submission(pd.DataFrame({"row_id": ["b", "a"], "control_success": [0.3, 0.7]}), test)
+    with pytest.raises(ValueError, match="0~1"):
+        validate_submission(pd.DataFrame({"row_id": ["a", "b"], "control_success": [0.3, 1.7]}), test)
+
+
+# 중복 식별자와 유한하지 않은 제출 확률 거부 확인
+def test_submission_rejects_duplicate_and_non_finite_values():
+    with pytest.raises(ValueError, match="중복"):
+        validate_submission(pd.DataFrame({"row_id": ["a", "a"], "control_success": [0.3, 0.7]}),
+                            pd.DataFrame({"row_id": ["a", "a"]}))
+    with pytest.raises(ValueError, match="NaN"):
+        validate_submission(pd.DataFrame({"row_id": ["a"], "control_success": [np.nan]}),
+                            pd.DataFrame({"row_id": ["a"]}))
+
+
+# 검증 성공 이후 제출 파일 저장 확인
+def test_save_submission(tmp_path):
+    test = pd.DataFrame({"row_id": ["a", "b"]})
+    submission = pd.DataFrame({"row_id": ["a", "b"], "control_success": [0.3, 0.7]})
+    output = save_submission(submission, test, tmp_path / "submission.csv")
+    pd.testing.assert_frame_equal(pd.read_csv(output), submission)
+
+
+# 실험 CSV 자동 생성과 기존 기록 보존 확인
+def test_record_experiment_appends_rows(tmp_path):
+    output = tmp_path / "outputs" / "experiments.csv"
+    common = {"version": "V0", "model": "CatBoost", "feature_version": "raw",
+              "validation": "2024 holdout", "parameters": {"depth": 6},
+              "brier": 0.2, "bss": 1000.0, "log_loss": 0.6, "roc_auc": 0.7,
+              "fold_std": 0.01, "training_seconds": 12.3, "seed": 42,
+              "selected": False, "notes": "baseline"}
+    record_experiment(output, experiment_name="first", **common)
+    records = record_experiment(output, experiment_name="second", **common)
+    assert len(records) == 2 and list(records.columns) == EXPERIMENT_COLUMNS
+    assert records["experiment_name"].tolist() == ["first", "second"]
+    assert json.loads(records.loc[0, "parameters"]) == common["parameters"]
