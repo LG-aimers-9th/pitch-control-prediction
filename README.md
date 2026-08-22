@@ -15,6 +15,7 @@ pitch-control-prediction/
 ├── notebooks/
 │   ├── 00_data_and_eda.ipynb
 │   ├── 01_v0_baseline.ipynb
+│   ├── 01_v0_logistic_regression.ipynb
 │   ├── 02_v1_feature_model.ipynb
 │   ├── 03_v2_optuna.ipynb
 │   ├── 04_v3_ensemble_calibration.ipynb
@@ -26,6 +27,9 @@ pitch-control-prediction/
 │   └── modeling.py
 ├── tests/
 │   └── test_pipeline.py
+├── docs/
+│   └── images/
+│       └── v0-baseline-comparison.png
 └── outputs/
     ├── .gitkeep
     └── experiments.csv
@@ -43,7 +47,8 @@ pitch-control-prediction/
 | `data/sample_submission.csv` | 최종 제출 파일이 따라야 할 컬럼과 `row_id` 순서를 제공한다. |
 | `data/trackman_history.csv` | 추가 활용 가능성을 검토하는 Trackman 이력 데이터를 제공한다. |
 | `notebooks/00_data_and_eda.ipynb` | 데이터 파일, 스키마, 품질, 분포, 시간 검증 방식과 모델 입력 원칙을 분석한다. |
-| `notebooks/01_v0_baseline.ipynb` | 상수 모델과 Logistic Regression으로 이후 모델이 넘어야 할 기준 성능을 만든다. |
+| `notebooks/01_v0_baseline.ipynb` | 2019~2023년 평균을 모든 투구에 적용하는 V0-0 상수 모델을 구현하고 최소 기준 성능을 만든다. |
+| `notebooks/01_v0_logistic_regression.ipynb` | V0-1 Logistic Regression을 학습하고 선수 ID 포함 여부를 비교한 뒤 최종 재학습과 제출 생성을 수행한다. |
 | `notebooks/02_v1_feature_model.ipynb` | CatBoost 기본 모델을 학습하고 야구 상황 기반 파생 피처의 효과를 비교한다. |
 | `notebooks/03_v2_optuna.ipynb` | 시간 기반 Fold를 사용해 CatBoost와 LightGBM의 하이퍼파라미터를 탐색한다. |
 | `notebooks/04_v3_ensemble_calibration.ipynb` | 여러 모델의 예측을 앙상블하고 예측 확률의 보정 상태를 개선한다. |
@@ -53,6 +58,7 @@ pitch-control-prediction/
 | `src/features.py` | 원본 행 순서를 유지하면서 모델 버전에 필요한 파생 피처를 생성하고 정합성을 검사한다. |
 | `src/modeling.py` | 시간 기반 Fold, 2024년 홀드아웃과 CatBoost·LightGBM 앙상블 기능을 제공한다. |
 | `tests/test_pipeline.py` | 공통 파이프라인의 정상 동작과 잘못된 입력에 대한 오류 처리를 자동으로 검사한다. |
+| `docs/images/v0-baseline-comparison.png` | V0 모델의 Brier Score, ROC-AUC, 피처 수와 학습 시간을 한눈에 비교한다. |
 | `outputs/.gitkeep` | 결과 파일이 없어도 Git에서 `outputs` 폴더를 유지한다. |
 | `outputs/experiments.csv` | 모델 설정, 평가 점수, 학습 시간과 선택 여부를 실험마다 같은 형식으로 누적 기록한다. |
 
@@ -202,6 +208,94 @@ pitch-control-prediction/
 - 전체 15개 테스트가 통과함을 확인한다.
 - 현재 표시되는 2개 경고가 Anaconda 환경의 `numexpr`와 `bottleneck` 권장 버전 안내이며 테스트 실패가 아님을 확인한다.
 
+### 이슈 #3 — V0-0 상수 모델 및 V0-1 Logistic Regression 완료
+
+복잡한 모델을 만들기 전에 가장 단순한 상수 모델과 해석 가능한 Logistic Regression을 구현하여 이후 V1~Final 모델이 넘어야 할 기준 성능을 확정한다.
+
+이 작업은 최고 성능을 만드는 단계가 아니라 데이터 로딩, 시간 분리, 전처리, 학습, 확률 예측, 공통 평가, 실험 기록과 제출 생성의 전체 흐름이 실제 데이터에서 끝까지 작동하는지 확인하는 단계이다.
+
+#### 5단계 구현 흐름
+
+1. 2019~2023년을 학습 데이터로 사용하고 2024년을 홀드아웃으로 분리하여 미래 정보 누수를 방지한다.
+2. 2019~2023년의 평균 제구 성공률을 2024년 모든 투구에 동일하게 적용하는 V0-0 상수 모델을 구현한다.
+3. 선수 ID를 제외하고 투구 상황별 확률을 생성하는 V0-1 Logistic Regression을 구현한다.
+4. 투수·타자 ID를 범주형으로 추가한 모델을 같은 조건에서 학습하여 성능, 피처 수와 학습 시간을 비교한다.
+5. 2024년 Brier Score가 가장 낮은 구성을 선택하고 2019~2024년 전체 데이터로 다시 학습하여 제출 파일을 생성한다.
+
+#### 데이터 분리와 비교 원칙
+
+- V0-0과 모든 V0-1 변형은 2019~2023년으로 학습하고 2024년에서 평가한다.
+- 상수 모델은 검증 데이터의 성공률을 사용하지 않고 학습 데이터의 평균 성공률인 0.531582만 사용한다.
+- `row_id`는 행 식별자이므로 모델 입력에서 제외하고 `control_success`는 정답 누수를 방지하기 위해 입력에서 제외한다.
+- 선수 ID 포함 여부 외의 학습 기간, 전처리와 Logistic Regression 설정을 동일하게 유지하여 공정하게 비교한다.
+- 최종 모델 선택에는 확률 예측 오차를 직접 평가하는 2024년 Brier Score를 우선 사용한다.
+
+#### V0-0 상수 모델
+
+- 2019~2023년 평균 제구 성공률인 0.531582를 2024년 모든 투구에 동일하게 예측한다.
+- Brier Score 0.251875, Log Loss 0.696904와 ROC-AUC 0.500000을 이후 모델이 넘어야 할 최소 기준으로 확정한다.
+- 2024년 실제 성공률은 0.486105이므로 상수 모델이 최근 시즌의 성공 확률을 약 0.045477만큼 높게 예측함을 확인한다.
+- 모든 투구에 같은 확률을 사용하므로 투구 상황별 성공 가능성의 차이를 구분할 수 없음을 확인한다.
+
+#### V0-1 선수 ID 제외 Logistic Regression
+
+- 범주형 변수의 결측치는 학습 데이터 최빈값으로 처리하고 미관측 범주는 `handle_unknown="ignore"`로 안전하게 처리한다.
+- 범주형 변수에 One-Hot Encoding을 적용하고 수치형 결측치는 학습 데이터 중앙값으로 처리한 뒤 표준화한다.
+- 전처리와 Logistic Regression을 하나의 sklearn Pipeline으로 연결하여 검증 데이터의 정보가 전처리 학습에 사용되지 않도록 구성한다.
+- 선수 ID를 제외한 45개 원본 입력 컬럼은 전처리 이후 115개 모델 입력 피처로 변환된다.
+- 2024년 Brier Score 0.250031, Log Loss 0.693242와 ROC-AUC 0.525075를 기록한다.
+- 상수 모델보다 Brier Score가 0.001844, 약 0.73% 개선되고 ROC-AUC가 0.025075 증가함을 확인한다.
+- 예측 확률 평균은 0.492721로 2024년 실제 성공률 0.486105와 약 0.006616 차이를 보인다.
+- 높은 예측 확률 구간에서는 실제 성공률보다 확률을 높게 주는 과대 예측이 남아 있으므로 이후 확률 보정의 필요성을 확인한다.
+
+#### 선수 ID 포함 여부 비교
+
+- 투수와 타자 ID를 범주형으로 추가한 Logistic Regression의 최종 피처 수가 1,568개로 증가함을 확인한다.
+- 선수 ID 포함 모델의 Brier Score가 0.251701이고 ROC-AUC가 0.519213임을 확인한다.
+- 선수 ID 포함 모델이 선수 ID 제외 모델보다 Brier Score는 0.001670 높고 ROC-AUC는 0.005862 낮아짐을 확인한다.
+- 이번 전체 실행에서 선수 ID 제외 모델은 약 55.54초, 선수 ID 포함 모델은 약 473.40초가 필요함을 확인한다.
+- 학습 시간은 실행 환경에 따라 변하지만 선수 ID를 추가하면 피처 수와 계산 비용이 크게 증가한다는 방향은 동일함을 확인한다.
+- 선수 ID 포함 모델은 최대 반복 횟수에 도달하는 수렴 경고도 발생하므로 V0-1에서는 선수 ID를 제외하기로 결정한다.
+- 선수 ID 자체가 항상 불필요하다고 단정하지 않고 고카디널리티 범주형 변수를 직접 처리할 수 있는 V1 CatBoost에서 다시 검토한다.
+
+#### V0 모델 성능과 비용 비교
+
+![V0 모델 성능과 비용 비교](docs/images/v0-baseline-comparison.png)
+
+- 왼쪽 위 Brier Score는 낮을수록 확률 예측이 정확하며 선수 ID 제외 Logistic Regression이 가장 낮다.
+- 오른쪽 위 ROC-AUC는 높을수록 성공과 실패의 순서를 잘 구분하며 선수 ID 제외 Logistic Regression이 가장 높다.
+- 왼쪽 아래 피처 수는 선수 ID 추가가 모델 입력 크기를 약 13.6배 증가시킴을 보여준다.
+- 오른쪽 아래 학습 시간은 선수 ID 추가가 계산 비용을 크게 증가시키며 실행 시간은 컴퓨터 상태에 따라 달라질 수 있음을 보여준다.
+
+#### 최종 모델 선택과 제출 생성
+
+- 2024년 Brier Score가 가장 낮은 선수 ID 제외 Logistic Regression을 V0-1 최종 구성으로 선택한다.
+- 선택된 실험을 `outputs/experiments.csv`의 `selected` 컬럼에 기록한다.
+- 선택한 Pipeline을 복제하고 2019~2024년 전체 1,475,092행으로 다시 학습한다.
+- test의 클래스 1 확률을 생성하고 sample submission의 `row_id` 값과 순서를 유지한다.
+- 제출 컬럼, 행 수, ID 순서, 중복, 결측치, 무한대와 0~1 확률 범위를 검사한다.
+- 모든 검사를 통과한 결과를 `submissions/submission_v0_logistic.csv`로 저장한다.
+- 현재 제공된 test 5행의 예측 확률은 0.401740~0.505213 범위이고 평균은 0.451448임을 확인한다.
+- test가 5행뿐이므로 이 확률 분포를 2025년 전체 데이터의 특성으로 일반화하지 않는다.
+
+#### 이슈 #3의 핵심 결론
+
+- V0-1은 V0-0보다 작지만 일관된 성능 개선을 만들며 투구 상황 정보가 예측에 사용될 가능성을 확인한다.
+- 선수 ID는 V0 선형 모델에서 성능을 높이지 못하고 피처 수와 학습 비용만 크게 증가시키므로 제외한다.
+- V1에서도 ID와 타깃 제외, 학습 데이터 기준 결측치 처리와 미관측 범주의 안전한 처리를 유지한다.
+- One-Hot Encoding과 수치형 표준화는 선형 모델에 필요한 설정이므로 CatBoost에서는 모델 특성에 맞게 다시 결정한다.
+- 데이터 로딩부터 제출 파일 검증까지 전체 노트북을 처음부터 끝까지 재실행할 수 있음을 확인한다.
+- V1 이후 모델은 Brier Score 0.250031과 ROC-AUC 0.525075를 우선적으로 넘어야 한다.
+
+#### 검증 결과
+
+- V0 Logistic Regression 노트북의 41개 코드 셀이 모두 실행됨을 확인한다.
+- 전체 실행에서 오류 출력이 0개임을 확인한다.
+- 공통 자동 테스트 15개가 모두 통과함을 확인한다.
+- `outputs/experiments.csv`에서 선수 ID 제외 모델이 최종 선택 상태로 기록됨을 확인한다.
+- `submission_v0_logistic.csv`가 공통 제출 검증을 통과함을 확인한다.
+- Pandas의 `numexpr`, `bottleneck` 권장 버전 안내 2개가 테스트 실패나 모델 로직 오류가 아님을 확인한다.
+
 ## 분석 결과의 이후 사용처
 
 - V0 상수 모델에서 학습 구간의 평균 성공 확률을 기준 예측으로 사용한다.
@@ -217,11 +311,12 @@ pitch-control-prediction/
 ## 실행 순서
 
 1. `00_data_and_eda.ipynb`를 실행하여 데이터 품질과 모델링 기준을 확인한다.
-2. `01_v0_baseline.ipynb`를 실행하여 상수 모델과 Logistic Regression 기준 성능을 만든다.
-3. `02_v1_feature_model.ipynb`를 실행하여 CatBoost와 파생 피처의 효과를 비교한다.
-4. `03_v2_optuna.ipynb`를 실행하여 시간 Fold 기반 CatBoost와 LightGBM 최적화를 수행한다.
-5. `04_v3_ensemble_calibration.ipynb`를 실행하여 앙상블과 확률 보정을 수행한다.
-6. `05_final_submission.ipynb`를 실행하여 최종 모델을 재학습하고 제출 파일을 생성한다.
+2. `01_v0_baseline.ipynb`를 실행하여 V0-0 상수 모델의 최소 기준 성능을 만든다.
+3. `01_v0_logistic_regression.ipynb`를 실행하여 V0-1 모델 비교와 기준 제출 파일을 만든다.
+4. `02_v1_feature_model.ipynb`를 실행하여 CatBoost와 파생 피처의 효과를 비교한다.
+5. `03_v2_optuna.ipynb`를 실행하여 시간 Fold 기반 CatBoost와 LightGBM 최적화를 수행한다.
+6. `04_v3_ensemble_calibration.ipynb`를 실행하여 앙상블과 확률 보정을 수행한다.
+7. `05_final_submission.ipynb`를 실행하여 최종 모델을 재학습하고 제출 파일을 생성한다.
 
 자세한 개발 계획과 버전별 통과 기준은 [PROJECT_PLAN.md](PROJECT_PLAN.md)에서 확인한다.
 
