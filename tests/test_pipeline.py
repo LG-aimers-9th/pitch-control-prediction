@@ -5,9 +5,11 @@ import pandas as pd
 import pytest
 
 from src.features import build_feature_groups, build_features
-from src.modeling import (blend_predictions, make_recency_weights,
+from src.modeling import (blend_predictions, encode_categories_from_training,
+                          make_config_fingerprint, make_recency_weights,
                           make_temporal_folds, shrink_probabilities,
-                          time_holdout_split, weighted_season_score)
+                          summarize_tuning_briers, time_holdout_split,
+                          weighted_season_score)
 from src.utils import (EXPERIMENT_COLUMNS, brier_score, brier_skill_score,
                        evaluate_predictions, make_calibration_table,
                        record_experiment, save_submission, summarize_fold_scores,
@@ -125,6 +127,41 @@ def test_shrink_probabilities():
     np.testing.assert_allclose(result, [0.35, 0.65])
     with pytest.raises(ValueError, match="alpha"):
         shrink_probabilities([0.2, 0.8], base_probability=0.5, alpha=1.5)
+
+
+# 키 순서와 무관한 Optuna 실험 설정 지문 확인
+def test_make_config_fingerprint():
+    first = make_config_fingerprint({"seed": 42, "folds": [2021, 2022]})
+    second = make_config_fingerprint({"folds": [2021, 2022], "seed": 42})
+    assert first == second and len(first) == 64
+    with pytest.raises(ValueError, match="비어 있지 않은"):
+        make_config_fingerprint({})
+
+
+# Optuna Fold Brier의 평균·안정성·최악값 집계 확인
+def test_summarize_tuning_briers():
+    summary = summarize_tuning_briers([0.24, 0.25, 0.26])
+    assert np.isclose(summary["mean"], 0.25)
+    assert np.isclose(summary["std"], np.std([0.24, 0.25, 0.26]))
+    assert np.isclose(summary["worst"], 0.26)
+    with pytest.raises(ValueError, match="0~1"):
+        summarize_tuning_briers([0.2, 1.1])
+
+
+# LightGBM 범주 변환의 학습 기준과 미확인 범주 처리 확인
+def test_encode_categories_from_training():
+    train = pd.DataFrame({"category": ["A", "B", "A"], "value": [1.0, 2.0, 3.0]})
+    valid = pd.DataFrame({"category": ["B", "C"], "value": [4.0, 5.0]})
+    encoded_train, encoded_valid = encode_categories_from_training(
+        train,
+        valid,
+        ["category"],
+    )
+    assert encoded_train["category"].tolist() == [0, 1, 0]
+    assert encoded_valid["category"].tolist() == [1, -1]
+    assert encoded_train["value"].tolist() == train["value"].tolist()
+    with pytest.raises(ValueError, match="컬럼과 순서"):
+        encode_categories_from_training(train, valid[["value", "category"]], ["category"])
 
 
 # 피처 생성 후 행·식별자 순서와 원본 불변 확인
