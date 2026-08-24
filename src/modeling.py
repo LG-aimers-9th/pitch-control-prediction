@@ -3,6 +3,71 @@
 import numpy as np
 
 
+# 오래된 시즌의 영향은 줄이고 가장 최근 시즌을 1로 두는 학습 가중치 생성
+def make_recency_weights(seasons, decay=0.75, minimum=0.25):
+    """시즌 차이만큼 지수 감쇠하고 하한을 적용한 행별 가중치를 반환한다."""
+    seasons = np.asarray(seasons, dtype=float)
+    if seasons.ndim != 1 or seasons.size == 0:
+        raise ValueError("시즌 배열은 비어 있지 않은 1차원이어야 합니다.")
+    if not np.isfinite(seasons).all():
+        raise ValueError("시즌 배열에는 유한한 값만 사용할 수 있습니다.")
+    if isinstance(decay, bool) or not np.isscalar(decay):
+        raise ValueError("decay는 0 초과 1 이하의 숫자여야 합니다.")
+    if isinstance(minimum, bool) or not np.isscalar(minimum):
+        raise ValueError("minimum은 0 초과 1 이하의 숫자여야 합니다.")
+    decay = float(decay)
+    minimum = float(minimum)
+    if not np.isfinite(decay) or not 0 < decay <= 1:
+        raise ValueError("decay는 0 초과 1 이하의 숫자여야 합니다.")
+    if not np.isfinite(minimum) or not 0 < minimum <= 1:
+        raise ValueError("minimum은 0 초과 1 이하의 숫자여야 합니다.")
+
+    latest_season = seasons.max()
+    weights = np.power(decay, latest_season - seasons)
+    return np.maximum(weights, minimum)
+
+
+# 여러 최근 시즌 점수를 사용자 지정 중요도로 결합
+def weighted_season_score(scores_by_season, season_weights):
+    """시즌별 점수와 양의 가중치를 정규화하여 가중 평균을 반환한다."""
+    if not scores_by_season or not season_weights:
+        raise ValueError("시즌별 점수와 가중치는 비어 있을 수 없습니다.")
+    if set(scores_by_season) != set(season_weights):
+        raise ValueError("시즌별 점수와 가중치의 시즌 구성이 같아야 합니다.")
+
+    seasons = sorted(scores_by_season)
+    scores = np.asarray([scores_by_season[season] for season in seasons], dtype=float)
+    weights = np.asarray([season_weights[season] for season in seasons], dtype=float)
+    if not np.isfinite(scores).all() or not np.isfinite(weights).all():
+        raise ValueError("시즌별 점수와 가중치는 유한한 숫자여야 합니다.")
+    if np.any(weights <= 0):
+        raise ValueError("시즌 가중치는 0보다 커야 합니다.")
+    return float(np.average(scores, weights=weights))
+
+
+# 모델 확률을 기준 확률 방향으로 보수적으로 축소
+def shrink_probabilities(predictions, base_probability, alpha):
+    """alpha 비율만큼 모델 확률을 유지한 보정 확률을 반환한다."""
+    predictions = np.asarray(predictions, dtype=float)
+    if predictions.ndim != 1 or predictions.size == 0:
+        raise ValueError("예측 확률은 비어 있지 않은 1차원이어야 합니다.")
+    if not np.isfinite(predictions).all():
+        raise ValueError("예측 확률에는 유한한 값만 사용할 수 있습니다.")
+    if np.any((predictions < 0) | (predictions > 1)):
+        raise ValueError("예측 확률은 0~1 범위여야 합니다.")
+    if isinstance(base_probability, bool) or not np.isscalar(base_probability):
+        raise ValueError("기준 확률은 0~1 범위의 숫자여야 합니다.")
+    if isinstance(alpha, bool) or not np.isscalar(alpha):
+        raise ValueError("alpha는 0~1 범위의 숫자여야 합니다.")
+    base_probability = float(base_probability)
+    alpha = float(alpha)
+    if not np.isfinite(base_probability) or not 0 <= base_probability <= 1:
+        raise ValueError("기준 확률은 0~1 범위의 숫자여야 합니다.")
+    if not np.isfinite(alpha) or not 0 <= alpha <= 1:
+        raise ValueError("alpha는 0~1 범위의 숫자여야 합니다.")
+    return base_probability + alpha * (predictions - base_probability)
+
+
 # 시간 분할에 필요한 시즌 컬럼과 행 순서 검증
 def validate_temporal_data(df):
     """시즌 값의 누락과 데이터의 시간 오름차순을 검증한다."""
