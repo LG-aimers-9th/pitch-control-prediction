@@ -10,7 +10,7 @@
 |---|---|---|---|---|
 | [#3](https://github.com/LG-aimers-9th/pitch-control-prediction/issues/3) | V0-0·V0-1 | 상수 모델과 Logistic Regression 기준선 구축 | 전체 학습·평가·제출 흐름 통과 | ✅ 완료 |
 | [#4](https://github.com/LG-aimers-9th/pitch-control-prediction/issues/4) | V1·V2 | CatBoost·최근 시즌 일반화·코드 제출 | 최근 시즌 개선과 제출 실행 통과 | ✅ 구현 완료 |
-| [#5](https://github.com/LG-aimers-9th/pitch-control-prediction/issues/5) | V3·V4 | Optuna CatBoost·LightGBM 최적화 | 시간 Fold와 2024 성능 개선 | 📝 예정 |
+| [#5](https://github.com/LG-aimers-9th/pitch-control-prediction/issues/5) | V3·V4 | Optuna CatBoost·LightGBM 최적화 | 시간 Fold와 2024 성능 개선 | 🚧 진행 중 |
 | [#6](https://github.com/LG-aimers-9th/pitch-control-prediction/issues/6) | V5·V6 | 가중 앙상블과 확률 보정 | 단일 모델보다 Brier 개선 | 📝 예정 |
 | [#7](https://github.com/LG-aimers-9th/pitch-control-prediction/issues/7) | Final | 전체 재학습과 최종 제출 | 재현성·제출 검사 통과 | 📝 예정 |
 
@@ -34,6 +34,7 @@
 - [이슈 2 · 공통 파이프라인](#-이슈-2--공통-파이프라인)
 - [이슈 3 · V0 기준 모델](#-이슈-3--v0-기준-모델)
 - [이슈 4 · CatBoost와 최근 시즌 개선](#-이슈-4--catboost와-최근-시즌-개선)
+- [이슈 5 · 시간 기반 Optuna 최적화](#-이슈-5--시간-기반-optuna-최적화)
 - [노트북 그래프 해석](#-노트북-그래프-해석)
 - [실행 방법](#-실행-방법)
 - [공통 개발 원칙](#-공통-개발-원칙)
@@ -91,7 +92,9 @@ pitch-control-prediction/
 │   ├── features.py                      # 피처 생성과 정합성 검사
 │   └── modeling.py                      # 시간 분할과 앙상블
 ├── tests/test_pipeline.py
-├── scripts/issue4_recent_improvements.py # 이슈 4 최근 시즌 개선 실험
+├── scripts/
+│   ├── issue4_recent_improvements.py     # 이슈 4 최근 시즌 개선 실험
+│   └── issue5_optuna.py                  # 이슈 5 재개 가능한 시간 Fold 튜닝
 ├── docs/images/                         # README 그래프
 ├── outputs/                             # 실험 결과 · Git 제외
 └── submissions/                         # 제출 파일 · Git 제외
@@ -304,6 +307,49 @@ V1 CatBoost의 과거 Fold 평균 BSS는 약 1,008점이었지만 최근 시즌�
 
 > 개선 모델은 2023·2024 로컬 검증에서 선택한 새 후보이다. 실제 2025 공개 점수는 데이콘 제출 후 별도로 확인한다.
 
+## 🔧 이슈 5 · 시간 기반 Optuna 최적화
+
+### 무엇을 개선하나?
+
+이슈 4에서 선택한 44개 피처와 최근 시즌 학습 가중치를 고정하고 CatBoost와 LightGBM의 모델 설정만 최적화한다. 2024년을 반복해서 보지 않고 2021·2022·2023 expanding-window Fold의 평균 Brier Score로 trial을 선택한다.
+
+```text
+2019~2020 학습 → 2021 검증
+2019~2021 학습 → 2022 검증
+2019~2022 학습 → 2023 검증
+                      ↓
+          평균 Brier + Fold 표준편차 확인
+                      ↓
+       최종 후보 확정 후 2024 한 번 평가
+```
+
+### 🧪 현재 스모크 테스트 결과
+
+![Issue 5 Optuna 스모크 테스트](docs/images/issue5_optuna_smoke_results.png)
+
+| 모델 | 최적 평균 Brier ↓ | Fold 표준편차 ↓ | 실행 범위 |
+|---|---:|---:|---|
+| CatBoost | **0.247663** | **0.001979** | 시즌당 5천 행·3 trials |
+| LightGBM | 0.247757 | 0.002207 | 시즌당 5천 행·3 trials |
+
+- 왼쪽 그래프는 trial별 평균 Brier이며 아래쪽 점일수록 좋다.
+- 오른쪽 그래프는 가로축이 시즌 Fold 표준편차, 세로축이 평균 Brier이다. 왼쪽 아래에 가까울수록 성능과 안정성이 함께 좋다.
+- 이 결과는 코드·시간 Fold·SQLite 재개·조기 종료가 연결되는지 확인한 소표본 기술 시험이다.
+- CatBoost와 LightGBM의 차이가 약 `0.000093`으로 작고 trial도 3개뿐이므로 최종 우열로 해석하지 않는다.
+- 다음에는 30 trials로 범위와 시간을 점검하고, 전체 데이터 100 trials 뒤 2024 홀드아웃을 한 번 평가한다.
+
+<details>
+<summary><strong>이번 이슈에 추가한 안전장치 펼쳐보기</strong></summary>
+
+- 피처·Fold·가중치 설정을 SHA-256 지문으로 저장하여 다른 실험이 같은 study에 섞이지 않게 한다.
+- CatBoost와 LightGBM이 동일한 행, 피처와 최근 시즌 가중치를 사용한다.
+- LightGBM 범주 코드는 각 Fold 학습 데이터에서만 만들고 검증의 새 범주는 `-1`로 처리한다.
+- trial마다 Fold Brier, 평균, 표준편차, 최악 Fold, 최적 반복 수와 실행 시간을 저장한다.
+- `smoke`, `quick`, `full` 모드를 서로 다른 SQLite DB에 저장한다.
+- 완료 trial 수를 확인하여 중단 후 남은 trial만 이어서 실행한다.
+
+</details>
+
 ## 📈 노트북 그래프 해석
 
 종합 비교 그래프는 위에 바로 표시하고, 세부 그래프는 필요한 내용만 펼쳐 본다.
@@ -415,6 +461,8 @@ python -m pip install -r requirements.txt
 1. `notebooks/00_data_and_eda.ipynb`를 실행한다.
 2. `notebooks/01_v0_baseline.ipynb`를 실행한다.
 3. `notebooks/01_v0_logistic_regression.ipynb`를 실행한다.
+4. `notebooks/02_v1_feature_model.ipynb`를 실행한다.
+5. `notebooks/03_v2_optuna.ipynb`에서 스모크 결과와 정식 실행 방법을 확인한다.
 
 ### 자동 테스트
 
@@ -422,7 +470,7 @@ python -m pip install -r requirements.txt
 python -m pytest -q
 ```
 
-현재 결과는 `15 passed`이며, `numexpr`와 `bottleneck` 관련 2개 경고는 Pandas 권장 버전 안내이다.
+현재 결과는 `24 passed`이며, `numexpr`와 `bottleneck` 관련 2개 경고는 Pandas 권장 버전 안내이다.
 
 </details>
 

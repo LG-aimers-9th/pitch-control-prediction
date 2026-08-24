@@ -1,6 +1,78 @@
-"""시간 검증과 앙상블에 사용하는 공통 함수."""
+"""시간 검증, 튜닝과 앙상블에 사용하는 공통 함수."""
+
+import hashlib
+import json
 
 import numpy as np
+import pandas as pd
+
+
+# 실험 설정의 동일 여부를 확인할 재현 가능한 해시 생성
+def make_config_fingerprint(config):
+    """JSON 변환 가능한 설정을 정렬한 뒤 SHA-256 해시로 반환한다."""
+    if not isinstance(config, dict) or not config:
+        raise ValueError("실험 설정은 비어 있지 않은 딕셔너리여야 합니다.")
+    try:
+        serialized = json.dumps(
+            config,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+    except (TypeError, ValueError) as error:
+        raise ValueError("실험 설정은 JSON으로 변환할 수 있어야 합니다.") from error
+    return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
+
+
+# Fold별 Brier의 평균·표준편차·최악값 계산
+def summarize_tuning_briers(fold_briers):
+    """유한한 Fold Brier 목록을 Optuna 선택용 통계로 집계한다."""
+    values = np.asarray(fold_briers, dtype=float)
+    if values.ndim != 1 or values.size == 0:
+        raise ValueError("Fold Brier는 비어 있지 않은 1차원이어야 합니다.")
+    if not np.isfinite(values).all():
+        raise ValueError("Fold Brier에는 유한한 값만 사용할 수 있습니다.")
+    if np.any((values < 0) | (values > 1)):
+        raise ValueError("Fold Brier는 0~1 범위여야 합니다.")
+    return {
+        "mean": float(values.mean()),
+        "std": float(values.std(ddof=0)),
+        "worst": float(values.max()),
+    }
+
+
+# LightGBM 범주형 값을 학습 Fold 기준 정수 코드로 변환
+def encode_categories_from_training(X_train, X_other, categorical_columns):
+    """학습 Fold의 범주 목록만 사용해 두 입력을 같은 정수 코드로 변환한다."""
+    if not isinstance(X_train, pd.DataFrame) or not isinstance(X_other, pd.DataFrame):
+        raise ValueError("범주형 변환 입력은 pandas DataFrame이어야 합니다.")
+    if X_train.empty or X_other.empty:
+        raise ValueError("범주형 변환 입력은 비어 있을 수 없습니다.")
+    if X_train.columns.tolist() != X_other.columns.tolist():
+        raise ValueError("학습과 비교 입력의 컬럼과 순서가 같아야 합니다.")
+    categorical_columns = tuple(categorical_columns)
+    missing = sorted(set(categorical_columns) - set(X_train.columns))
+    if missing:
+        raise ValueError(f"범주형 컬럼이 입력에 없습니다: {missing}")
+    if len(set(categorical_columns)) != len(categorical_columns):
+        raise ValueError("범주형 컬럼 목록에 중복 값이 있습니다.")
+
+    encoded_train = X_train.copy()
+    encoded_other = X_other.copy()
+    for column in categorical_columns:
+        train_values = encoded_train[column].astype("string").fillna("__MISSING__")
+        other_values = encoded_other[column].astype("string").fillna("__MISSING__")
+        category_to_code = {
+            category: code
+            for code, category in enumerate(train_values.unique())
+        }
+        encoded_train[column] = (
+            train_values.map(category_to_code).fillna(-1).astype("int32")
+        )
+        encoded_other[column] = (
+            other_values.map(category_to_code).fillna(-1).astype("int32")
+        )
+    return encoded_train, encoded_other
 
 
 # 오래된 시즌의 영향은 줄이고 가장 최근 시즌을 1로 두는 학습 가중치 생성
