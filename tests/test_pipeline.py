@@ -5,7 +5,9 @@ import pandas as pd
 import pytest
 
 from src.features import build_feature_groups, build_features
-from src.modeling import blend_predictions, make_temporal_folds, time_holdout_split
+from src.modeling import (blend_predictions, make_recency_weights,
+                          make_temporal_folds, shrink_probabilities,
+                          time_holdout_split, weighted_season_score)
 from src.utils import (EXPERIMENT_COLUMNS, brier_score, brier_skill_score,
                        evaluate_predictions, make_calibration_table,
                        record_experiment, save_submission, summarize_fold_scores,
@@ -99,6 +101,30 @@ def test_time_holdout_split():
     assert train["season"].tolist() == [2022, 2023]
     assert valid["season"].tolist() == [2024]
     assert train.index.tolist() == [0, 1] and valid.index.tolist() == [2]
+
+
+# 최근 시즌 학습 가중치의 감쇠·하한·최신 시즌 기준 확인
+def test_make_recency_weights():
+    weights = make_recency_weights([2019, 2020, 2021, 2022], decay=0.5, minimum=0.2)
+    np.testing.assert_allclose(weights, [0.2, 0.25, 0.5, 1.0])
+    with pytest.raises(ValueError, match="decay"):
+        make_recency_weights([2022, 2023], decay=0)
+
+
+# 최근 시즌 점수 가중 평균과 시즌 구성 오류 확인
+def test_weighted_season_score():
+    score = weighted_season_score({2023: 100.0, 2024: 200.0}, {2023: 0.3, 2024: 0.7})
+    assert np.isclose(score, 170.0)
+    with pytest.raises(ValueError, match="시즌 구성"):
+        weighted_season_score({2023: 100.0}, {2024: 1.0})
+
+
+# 모델 확률의 기준 확률 방향 축소와 alpha 오류 확인
+def test_shrink_probabilities():
+    result = shrink_probabilities([0.2, 0.8], base_probability=0.5, alpha=0.5)
+    np.testing.assert_allclose(result, [0.35, 0.65])
+    with pytest.raises(ValueError, match="alpha"):
+        shrink_probabilities([0.2, 0.8], base_probability=0.5, alpha=1.5)
 
 
 # 피처 생성 후 행·식별자 순서와 원본 불변 확인

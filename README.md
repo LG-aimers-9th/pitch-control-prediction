@@ -9,7 +9,7 @@
 | 이슈 | 버전 | 핵심 작업 | 완료 판단 | 상태 |
 |---|---|---|---|---|
 | [#3](https://github.com/LG-aimers-9th/pitch-control-prediction/issues/3) | V0-0·V0-1 | 상수 모델과 Logistic Regression 기준선 구축 | 전체 학습·평가·제출 흐름 통과 | ✅ 완료 |
-| [#4](https://github.com/LG-aimers-9th/pitch-control-prediction/issues/4) | V1·V2 | CatBoost와 야구 도메인 피처 실험 | V0-1보다 안정적으로 개선 | 📝 예정 |
+| [#4](https://github.com/LG-aimers-9th/pitch-control-prediction/issues/4) | V1·V2 | CatBoost·최근 시즌 일반화·코드 제출 | 최근 시즌 개선과 제출 실행 통과 | ✅ 구현 완료 |
 | [#5](https://github.com/LG-aimers-9th/pitch-control-prediction/issues/5) | V3·V4 | Optuna CatBoost·LightGBM 최적화 | 시간 Fold와 2024 성능 개선 | 📝 예정 |
 | [#6](https://github.com/LG-aimers-9th/pitch-control-prediction/issues/6) | V5·V6 | 가중 앙상블과 확률 보정 | 단일 모델보다 Brier 개선 | 📝 예정 |
 | [#7](https://github.com/LG-aimers-9th/pitch-control-prediction/issues/7) | Final | 전체 재학습과 최종 제출 | 재현성·제출 검사 통과 | 📝 예정 |
@@ -21,8 +21,10 @@
 | V0-0 상수 모델 | 0.251875 | 0.696904 | 0.500000 | 0 | 기준선 |
 | V0-1 Logistic · 선수 ID 제외 | **0.250031** | **0.693242** | **0.525075** | 115 | ✅ 선택 |
 | V0-1 Logistic · 선수 ID 포함 | 0.251701 | 0.696738 | 0.519213 | 1,568 | ❌ 제외 |
+| V1 Raw CatBoost | 0.249606 | 0.692360 | 0.518905 | 47 | 첫 코드 제출 · 공개 190점 |
+| Issue 4 개선 CatBoost · alpha 0.70 | **0.249542** | - | **0.534921** | 44 | ✅ 새 제출 후보 |
 
-> 다음 모델은 우선 **Brier Score 0.250031보다 낮은지** 확인한다.
+> 현재 최근 시즌 로컬 기준은 개선 CatBoost의 **Brier Score 0.249542**이며, 실제 2025 점수는 코드 제출 후 별도로 확인한다.
 
 ## 🧭 목차
 
@@ -31,6 +33,7 @@
 - [이슈 1 · 데이터와 EDA](#-이슈-1--데이터와-eda)
 - [이슈 2 · 공통 파이프라인](#-이슈-2--공통-파이프라인)
 - [이슈 3 · V0 기준 모델](#-이슈-3--v0-기준-모델)
+- [이슈 4 · CatBoost와 최근 시즌 개선](#-이슈-4--catboost와-최근-시즌-개선)
 - [노트북 그래프 해석](#-노트북-그래프-해석)
 - [실행 방법](#-실행-방법)
 - [공통 개발 원칙](#-공통-개발-원칙)
@@ -88,6 +91,7 @@ pitch-control-prediction/
 │   ├── features.py                      # 피처 생성과 정합성 검사
 │   └── modeling.py                      # 시간 분할과 앙상블
 ├── tests/test_pipeline.py
+├── scripts/issue4_recent_improvements.py # 이슈 4 최근 시즌 개선 실험
 ├── docs/images/                         # README 그래프
 ├── outputs/                             # 실험 결과 · Git 제외
 └── submissions/                         # 제출 파일 · Git 제외
@@ -255,6 +259,50 @@ test 예측 → 제출 검증 → CSV 저장
 - 학습 데이터만 사용한 결측치 처리와 미관측 범주의 안전한 처리는 계속 유지한다.
 - One-Hot Encoding과 표준화는 선형 모델용 설정이므로 CatBoost에서는 다시 결정한다.
 - 높은 예측 확률 구간의 과대 예측은 V6 calibration 단계에서 다시 확인한다.
+
+## 🌲 이슈 4 · CatBoost와 최근 시즌 개선
+
+### 왜 첫 제출이 190점에 머물렀나?
+
+V1 CatBoost의 과거 Fold 평균 BSS는 약 1,008점이었지만 최근 시즌으로 갈수록 성능이 급격히 떨어졌다.
+
+| 검증 시즌 | BSS | 해석 |
+|---|---:|---|
+| 2021 | 1,106 | 과거 관계를 비교적 잘 학습한다. |
+| 2022 | 1,880 | 가장 좋은 과거 Fold이다. |
+| 2023 | 37 | 최근 시즌에서 성능이 급락한다. |
+| 2024 | 80 | 시즌 드리프트가 계속된다. |
+| 2025 공개 리더보드 | 190 | 제출은 성공했지만 일반화 성능이 낮다. |
+
+과거 Fold 평균만 보면 최근 시즌 문제를 놓치기 쉽다. 따라서 개선 후보는 2023 30%와 2024 70%를 사용해 최근 시즌을 더 중요하게 비교한다.
+
+### 📊 최근 시즌 개선 결과
+
+![Issue 4 최근 시즌 일반화 개선](docs/images/issue4_recent_generalization.png)
+
+- 오래된 시즌을 버리지 않고 시즌별 가중치만 낮추는 방식이 좋아진다.
+- 2025에 존재하지 않는 `season` 입력을 제거하면 2024 BSS가 68에서 139로 상승한다.
+- 투수·타자 ID를 제거하고 공식 `asof_*` 누적 통계를 유지하면 선수 암기가 줄어든다.
+- `season`, `pitcher_id`, `batter_id`를 함께 제거한 후보의 2024 BSS는 **185**, ROC-AUC는 **0.534921**이다.
+- 2021년 이후 데이터만 학습하거나 depth를 4~6으로 단순 축소하는 방식은 최종 후보보다 나쁘다.
+- 확률을 기준 확률 방향으로 70%만 유지하는 alpha 0.70에서 2023·2024 최근 가중 Brier가 가장 낮다.
+
+<details>
+<summary><strong>최종 개선 설정 펼쳐보기</strong></summary>
+
+- 반복 수는 97회를 사용한다.
+- depth는 7, `l2_leaf_reg`는 3을 사용한다.
+- 시즌이 한 해 오래될 때마다 가중치를 0.75배 적용한다.
+- 가장 오래된 시즌도 최소 0.25의 가중치를 유지한다.
+- `season`, `pitcher_id`, `batter_id`는 모델 입력에서 제외한다.
+- 최종 입력 피처는 44개이다.
+- 원본 확률은 alpha 0.70으로 축소한다.
+- 개선 모델은 `submissions/improved_catboost_code/`에서 재현한다.
+- 실제 제출 ZIP은 `submissions/submission_issue4_improved_code.zip`이다.
+
+</details>
+
+> 개선 모델은 2023·2024 로컬 검증에서 선택한 새 후보이다. 실제 2025 공개 점수는 데이콘 제출 후 별도로 확인한다.
 
 ## 📈 노트북 그래프 해석
 
