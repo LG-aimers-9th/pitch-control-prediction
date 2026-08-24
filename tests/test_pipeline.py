@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from src.features import build_features
+from src.features import build_feature_groups, build_features
 from src.modeling import blend_predictions, make_temporal_folds, time_holdout_split
 from src.utils import (EXPERIMENT_COLUMNS, brier_score, brier_skill_score,
                        evaluate_predictions, make_calibration_table,
@@ -16,11 +16,20 @@ from src.utils import (EXPERIMENT_COLUMNS, brier_score, brier_skill_score,
 def make_feature_frame(row_ids=("a", "b")):
     return pd.DataFrame({
         "row_id": row_ids, "balls_before": [3, 1], "strikes_before": [2, 1],
-        "num_runners_on": [0, 2], "runner_on_2b": [0, 1], "runner_on_3b": [0, 0],
-        "score_diff_pitcher_team": [-1, 3], "inning": [8, 4],
+        "num_runners_on": [0, 2], "runner_on_1b": [0, 1],
+        "runner_on_2b": [0, 1], "runner_on_3b": [0, 0],
+        "score_diff_pitcher_team": [-1, 3], "inning": [8, 4], "li": [2.0, 0.8],
         "asof_pitcher_n": [10, 20], "asof_batter_n": [5, 15],
         "asof_pitcher_prev1_game_success_rate": [0.7, 0.4],
+        "asof_pitcher_prev3_game_success_rate": [0.6, 0.45],
         "asof_pitcher_prev5_game_success_rate": [0.5, 0.5],
+        "asof_pitcher_prev1_game_middle_rate": [0.3, 0.2],
+        "asof_pitcher_prev3_game_middle_rate": [0.25, 0.25],
+        "asof_pitcher_prev5_game_middle_rate": [0.2, 0.3],
+        "asof_pitcher_pitchmix_n": [8, 18],
+        "asof_pitcher_fastball_rate": [0.6, 0.4],
+        "asof_pitcher_breaking_rate": [0.3, 0.4],
+        "asof_pitcher_offspeed_rate": [0.1, 0.2],
         "pitcher_hand": ["R", "L"], "batter_hand": ["R", "R"],
     })
 
@@ -107,6 +116,62 @@ def test_train_and_test_receive_same_features():
     train = build_features(make_feature_frame(("train-a", "train-b")), "engineered")
     test = build_features(make_feature_frame(("test-a", "test-b")), "engineered")
     assert train.columns.tolist() == test.columns.tolist()
+
+
+# V2-A~E 피처 그룹의 순차 누적과 실험 채택 best 그룹 확인
+def test_feature_versions_accumulate_in_order():
+    source = make_feature_frame()
+    version_columns = {
+        version: set(build_features(source, version).columns)
+        for version in (
+            "raw",
+            "v2_a_count",
+            "v2_b_runners",
+            "v2_c_pressure",
+            "v2_d_recent",
+            "v2_e_experience_matchup",
+            "best",
+        )
+    }
+
+    assert version_columns["raw"] < version_columns["v2_a_count"]
+    assert version_columns["v2_a_count"] < version_columns["v2_b_runners"]
+    assert version_columns["v2_b_runners"] < version_columns["v2_c_pressure"]
+    assert version_columns["v2_c_pressure"] < version_columns["v2_d_recent"]
+    assert version_columns["v2_d_recent"] < version_columns["v2_e_experience_matchup"]
+    expected_best_columns = set(
+        build_feature_groups(source, ["experience_matchup"]).columns
+    )
+    assert version_columns["best"] == expected_best_columns
+
+
+# 주요 야구 상황 피처의 예상 값 확인
+def test_engineered_feature_values():
+    featured = build_features(make_feature_frame(), "v2_e_experience_matchup")
+
+    assert featured["count_state"].tolist() == ["3-2", "1-1"]
+    assert featured["is_full_count"].tolist() == [1, 0]
+    assert featured["is_empty_base"].tolist() == [1, 0]
+    assert featured["is_risp"].tolist() == [0, 1]
+    assert featured["late_close_pressure"].tolist() == [1, 0]
+    assert featured["is_high_leverage"].tolist() == [1, 0]
+    assert np.isclose(featured.loc[0, "pitcher_success_trend_1v5"], 0.2)
+    assert np.isclose(featured.loc[0, "pitchmix_concentration"], 0.6)
+    assert featured["same_hand_matchup"].tolist() == [1, 0]
+
+
+# 채택된 그룹만 누적하는 순차 피처 선택용 함수 확인
+def test_build_selected_feature_groups():
+    source = make_feature_frame()
+    featured = build_feature_groups(source, ("count", "pressure"))
+
+    assert "count_state" in featured.columns
+    assert "late_close_pressure" in featured.columns
+    assert "is_risp" not in featured.columns
+    assert "pitcher_success_trend_1v5" not in featured.columns
+
+    with pytest.raises(ValueError, match="지원하지 않는 피처 그룹"):
+        build_feature_groups(source, ("unknown",))
 
 
 # 정상 앙상블과 오류 입력 처리 확인
