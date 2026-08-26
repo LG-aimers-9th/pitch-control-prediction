@@ -5,6 +5,149 @@ import json
 
 import numpy as np
 import pandas as pd
+from scipy.optimize import minimize
+
+
+# 이진 분류 모델에서 정답 1에 해당하는 확률 열 선택
+def positive_class_probability(model, X):
+    """모델 classes_에서 값 1의 위치를 확인한 뒤 해당 확률만 반환한다."""
+    if not hasattr(model, "classes_"):
+        raise ValueError("모델에 classes_ 속성이 없습니다.")
+    classes = np.asarray(model.classes_)
+    positive_positions = np.flatnonzero(classes == 1)
+    if positive_positions.size != 1:
+        raise ValueError("모델 classes_에 정답 클래스 1이 정확히 하나 있어야 합니다.")
+    probabilities = np.asarray(model.predict_proba(X), dtype=float)
+    if probabilities.ndim != 2 or probabilities.shape[1] != classes.size:
+        raise ValueError("predict_proba 결과와 classes_ 구성이 일치하지 않습니다.")
+    result = probabilities[:, int(positive_positions[0])]
+    if not np.isfinite(result).all() or np.any((result < 0) | (result > 1)):
+        raise ValueError("정답 클래스 1의 예측 확률이 올바르지 않습니다.")
+    return result
+
+
+# 여러 모델 확률의 비음수 합계 1 가중 평균 생성
+def weighted_probability_ensemble(predictions_by_model, weights_by_model):
+    """모델별 확률을 같은 키의 비음수 정규화 가중치로 결합한다."""
+    if not predictions_by_model or set(predictions_by_model) != set(weights_by_model):
+        raise ValueError("모델 예측과 가중치의 모델 구성이 같아야 합니다.")
+    names = sorted(predictions_by_model)
+    predictions = [np.asarray(predictions_by_model[name], dtype=float) for name in names]
+    if any(values.ndim != 1 or values.size == 0 for values in predictions):
+        raise ValueError("모든 모델 예측은 비어 있지 않은 1차원이어야 합니다.")
+    if len({values.size for values in predictions}) != 1:
+        raise ValueError("모든 모델 예측 길이가 같아야 합니다.")
+    if any(not np.isfinite(values).all() for values in predictions):
+        raise ValueError("모델 예측에는 유한한 값만 사용할 수 있습니다.")
+    if any(np.any((values < 0) | (values > 1)) for values in predictions):
+        raise ValueError("모델 예측 확률은 0~1 범위여야 합니다.")
+    weights = np.asarray([weights_by_model[name] for name in names], dtype=float)
+    if not np.isfinite(weights).all() or np.any(weights < 0):
+        raise ValueError("앙상블 가중치는 유한한 비음수여야 합니다.")
+    if not np.isclose(weights.sum(), 1.0, atol=1e-10):
+        raise ValueError("앙상블 가중치 합은 1이어야 합니다.")
+    return np.average(np.vstack(predictions), axis=0, weights=weights)
+
+
+# 두 모델의 Brier 최소 격자 가중치 탐색
+def find_best_two_model_weight(y_true, first_probability, second_probability, step=0.01):
+    """첫 모델 가중치 0~1을 탐색하여 Brier가 가장 낮은 결과를 반환한다."""
+    y_true = np.asarray(y_true, dtype=float)
+    first_probability = np.asarray(first_probability, dtype=float)
+    second_probability = np.asarray(second_probability, dtype=float)
+    if y_true.ndim != 1 or y_true.size == 0:
+        raise ValueError("정답은 비어 있지 않은 1차원이어야 합니다.")
+    if first_probability.shape != y_true.shape or second_probability.shape != y_true.shape:
+        raise ValueError("정답과 두 모델 예측의 길이가 같아야 합니다.")
+    if not np.isfinite(y_true).all() or not np.isfinite(first_probability).all() or not np.isfinite(second_probability).all():
+        raise ValueError("정답과 모델 예측은 유한해야 합니다.")
+    if not 0 < step <= 1:
+        raise ValueError("가중치 탐색 간격은 0 초과 1 이하여야 합니다.")
+    best = None
+    for first_weight in np.arange(0.0, 1.0 + step / 2, step):
+        first_weight = min(float(first_weight), 1.0)
+        probability = first_weight * first_probability + (1 - first_weight) * second_probability
+        brier = float(np.mean((probability - y_true) ** 2))
+        candidate = {"first_weight": first_weight, "brier": brier}
+        if best is None or (candidate["brier"], -candidate["first_weight"]) < (best["brier"], -best["first_weight"]):
+            best = candidate
+    return best
+
+
+# 세 개 이상 모델의 Brier 최소 비음수 단체 가중치 탐색
+def find_best_simplex_weights(y_true, predictions_by_model):
+    """합이 1인 비음수 모델 가중치를 연속 최적화하여 Brier를 최소화한다."""
+    if not predictions_by_model:
+        raise ValueError("최적화할 모델 예측이 없습니다.")
+    names = sorted(predictions_by_model)
+    y_true = np.asarray(y_true, dtype=float)
+    matrix = np.column_stack(
+        [np.asarray(predictions_by_model[name], dtype=float) for name in names]
+    )
+    if y_true.ndim != 1 or y_true.size == 0 or matrix.shape[0] != y_true.size:
+        raise ValueError("정답과 모델 예측의 행 수가 같아야 합니다.")
+    if not np.isfinite(y_true).all() or not np.isfinite(matrix).all():
+        raise ValueError("정답과 모델 예측은 유한해야 합니다.")
+    if np.any((matrix < 0) | (matrix > 1)):
+        raise ValueError("모델 예측 확률은 0~1 범위여야 합니다.")
+
+    def objective(weights):
+        residual = matrix @ weights - y_true
+        return float(np.mean(residual**2))
+
+    initial = np.full(len(names), 1 / len(names), dtype=float)
+    result = minimize(
+        objective,
+        initial,
+        method="SLSQP",
+        bounds=[(0.0, 1.0)] * len(names),
+        constraints={"type": "eq", "fun": lambda weights: weights.sum() - 1.0},
+        options={"ftol": 1e-14, "maxiter": 500},
+    )
+    if not result.success:
+        raise ValueError(f"앙상블 가중치 최적화 실패: {result.message}")
+    weights = np.clip(result.x, 0.0, 1.0)
+    weights = weights / weights.sum()
+    return {
+        "weights": {name: float(weight) for name, weight in zip(names, weights)},
+        "brier": objective(weights),
+    }
+
+
+# 확률 logit에 고정 기울기 1과 절편을 적용
+def apply_logit_intercept(probabilities, intercept):
+    """확률 순위를 유지하면서 logit 절편으로 전체 확률 수준을 이동한다."""
+    probabilities = np.asarray(probabilities, dtype=float)
+    if probabilities.ndim != 1 or probabilities.size == 0:
+        raise ValueError("보정 확률은 비어 있지 않은 1차원이어야 합니다.")
+    if not np.isfinite(probabilities).all() or np.any((probabilities < 0) | (probabilities > 1)):
+        raise ValueError("보정 전 확률은 유한한 0~1 값이어야 합니다.")
+    if not np.isscalar(intercept) or not np.isfinite(float(intercept)):
+        raise ValueError("logit 절편은 유한한 숫자여야 합니다.")
+    clipped = np.clip(probabilities, 1e-7, 1 - 1e-7)
+    logits = np.log(clipped / (1 - clipped)) + float(intercept)
+    return 1 / (1 + np.exp(-logits))
+
+
+# 주어진 정답에 Brier가 최소인 logit 절편 탐색
+def find_best_logit_intercept(y_true, probabilities, lower=-0.5, upper=0.5, step=0.001):
+    """확률 순서를 바꾸지 않는 절편 후보 중 최저 Brier 설정을 반환한다."""
+    y_true = np.asarray(y_true, dtype=float)
+    probabilities = np.asarray(probabilities, dtype=float)
+    if y_true.shape != probabilities.shape or y_true.ndim != 1 or y_true.size == 0:
+        raise ValueError("정답과 보정 확률은 같은 길이의 1차원이어야 합니다.")
+    if not np.isfinite(y_true).all() or not np.isin(y_true, [0, 1]).all():
+        raise ValueError("보정 정답은 유한한 0·1 값이어야 합니다.")
+    if step <= 0 or upper < lower:
+        raise ValueError("절편 탐색 범위와 간격이 올바르지 않습니다.")
+    best = None
+    for intercept in np.arange(lower, upper + step / 2, step):
+        calibrated = apply_logit_intercept(probabilities, float(intercept))
+        brier = float(np.mean((calibrated - y_true) ** 2))
+        candidate = {"intercept": float(intercept), "brier": brier}
+        if best is None or candidate["brier"] < best["brier"]:
+            best = candidate
+    return best
 
 
 # 실험 설정의 동일 여부를 확인할 재현 가능한 해시 생성
