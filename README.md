@@ -11,7 +11,7 @@
 | [#3](https://github.com/LG-aimers-9th/pitch-control-prediction/issues/3) | V0-0·V0-1 | 상수 모델과 Logistic Regression 기준선 구축 | 전체 학습·평가·제출 흐름 통과 | ✅ 완료 |
 | [#4](https://github.com/LG-aimers-9th/pitch-control-prediction/issues/4) | V1·V2 | CatBoost·최근 시즌 일반화·코드 제출 | 최근 시즌 개선과 제출 실행 통과 | ✅ 구현 완료 |
 | [#5](https://github.com/LG-aimers-9th/pitch-control-prediction/issues/5) | V3·V4 | Optuna CatBoost·LightGBM 최적화 | 시간 Fold와 2024 성능 개선 | 🚧 진행 중 |
-| [#6](https://github.com/LG-aimers-9th/pitch-control-prediction/issues/6) | V5·V6 | 가중 앙상블과 확률 보정 | 단일 모델보다 Brier 개선 | 📝 예정 |
+| [#6](https://github.com/LG-aimers-9th/pitch-control-prediction/issues/6) | V5·V6 | 공식 기준 감사·세 모델 비교·확률 보정 | 2024 BSS 725.8·제출 ZIP 검증 | ✅ 구현 완료 |
 | [#7](https://github.com/LG-aimers-9th/pitch-control-prediction/issues/7) | Final | 전체 재학습과 최종 제출 | 재현성·제출 검사 통과 | 📝 예정 |
 
 ### 🎯 현재 기준 성능
@@ -23,8 +23,10 @@
 | V0-1 Logistic · 선수 ID 포함 | 0.251701 | 0.696738 | 0.519213 | 1,568 | ❌ 제외 |
 | V1 Raw CatBoost | 0.249606 | 0.692360 | 0.518905 | 47 | 첫 코드 제출 · 공개 190점 |
 | Issue 4 개선 CatBoost · alpha 0.70 | **0.249542** | - | **0.534921** | 44 | ✅ 새 제출 후보 |
+| Issue 6 수정 CatBoost | 0.248076 | 0.689285 | 0.547558 | 47 | 세 후보 중 선택 |
+| Issue 6 확률 보정 CatBoost | **0.247994** | **0.689121** | **0.547558** | 47 | ✅ 최종 제출 후보 |
 
-> 현재 최근 시즌 로컬 기준은 개선 CatBoost의 **Brier Score 0.249542**이며, 실제 2025 점수는 코드 제출 후 별도로 확인한다.
+> 현재 최근 시즌 로컬 기준은 이슈 6의 **Brier Score 0.247994, BSS 725.8**이다. 공개 리더보드 점수는 제출 후 별도로 확인하며 1,000점을 보장하지 않는다.
 
 ## 🧭 목차
 
@@ -35,6 +37,7 @@
 - [이슈 3 · V0 기준 모델](#-이슈-3--v0-기준-모델)
 - [이슈 4 · CatBoost와 최근 시즌 개선](#-이슈-4--catboost와-최근-시즌-개선)
 - [이슈 5 · 시간 기반 Optuna 최적화](#-이슈-5--시간-기반-optuna-최적화)
+- [이슈 6 · 모델 감사와 선택형 앙상블](#-이슈-6--모델-감사와-선택형-앙상블)
 - [노트북 그래프 해석](#-노트북-그래프-해석)
 - [실행 방법](#-실행-방법)
 - [공통 개발 원칙](#-공통-개발-원칙)
@@ -94,7 +97,8 @@ pitch-control-prediction/
 ├── tests/test_pipeline.py
 ├── scripts/
 │   ├── issue4_recent_improvements.py     # 이슈 4 최근 시즌 개선 실험
-│   └── issue5_optuna.py                  # 이슈 5 재개 가능한 시간 Fold 튜닝
+│   ├── issue5_optuna.py                  # 이슈 5 재개 가능한 시간 Fold 튜닝
+│   └── issue6_ensemble.py                # 이슈 6 모델 비교·가중치·보정·ZIP 생성
 ├── docs/images/                         # README 그래프
 ├── outputs/                             # 실험 결과 · Git 제외
 └── submissions/                         # 제출 파일 · Git 제외
@@ -350,6 +354,45 @@ V1 CatBoost의 과거 Fold 평균 BSS는 약 1,008점이었지만 최근 시즌�
 
 </details>
 
+## 🧪 이슈 6 · 모델 감사와 선택형 앙상블
+
+### 왜 점수가 177~190점에 머물렀나?
+
+공식 베이스라인을 다시 확인한 결과 이전 CatBoost는 수치형 ID를 범주형으로 과도하게 처리하고, `season`과 선수 ID를 제거하며, 예측을 과거 평균 `0.5126` 방향으로 축소했다. 하지만 2024 실제 성공률은 `0.4861`이므로 예측 평균이 위쪽으로 치우쳤다. 이슈 6에서는 공식 입력 구조를 기준으로 세 모델을 같은 2019~2023 학습·2024 검증에서 다시 비교한다.
+
+### 📊 2024 검증 결과
+
+![Issue 6 모델 감사와 앙상블](docs/images/issue6_ensemble_comparison.png)
+
+| 후보 | Brier ↓ | BSS ↑ | ROC-AUC ↑ | 평균 예측 |
+|---|---:|---:|---:|---:|
+| 공식 RandomForest 재현 | 0.248767 | 416.2 | 0.539462 | 0.501218 |
+| 수정 LightGBM | 0.248219 | 635.5 | 0.546022 | 0.497246 |
+| 수정 CatBoost | 0.248076 | 693.0 | 0.547558 | 0.495137 |
+| CatBoost + logit 절편 보정 | **0.247994** | **725.8** | **0.547558** | **0.486196** |
+
+- 왼쪽 그래프는 BSS가 높을수록 좋은 모델임을 나타낸다.
+- 오른쪽 빨간 점선은 2024 실제 성공률 `0.486105`이며, 막대 끝이 점선에 가까울수록 평균 확률 편향이 작다.
+- 세 모델의 합이 1인 비음수 가중치를 연속 최적화한 결과 CatBoost `1.0`, LightGBM `0.0`, RandomForest `0.0`이 선택된다.
+- 여러 모델을 억지로 평균내면 약한 예측이 섞여 Brier가 나빠지므로 0 가중치를 허용한다.
+- logit 절편 `-0.036`은 예측 순위를 바꾸지 않고 전체 확률 수준만 최근 실제 성공률에 맞춘다.
+
+<details>
+<summary><strong>선택한 알고리즘과 제출 구조 펼쳐보기</strong></summary>
+
+- 문자열인 `top_bottom`, `game_type`, `base_state`만 범주형으로 처리한다.
+- `season`, 투수·타자·팀 ID와 누적 `asof_*` 정보는 수치 순서를 보존한다.
+- CatBoost는 depth 7, learning rate 0.03, L2 규제 10, 377회를 사용한다.
+- 전체 1,475,092행을 다시 학습하고 학습 모델만 ZIP에 포함한다.
+- ZIP은 최상위에 `model/`, `requirements.txt`, `script.py`를 둔다.
+- 평가 서버는 비공개 245,789행 `data/test.csv`를 읽고 `output/submission.csv`를 생성한다.
+- 5행 샘플로 컬럼, ID 순서, 확률 범위와 실제 독립 추론을 확인한다.
+- 최종 파일은 `submissions/submission_issue6_ensemble.zip`으로 생성한다.
+
+</details>
+
+> 2024 한 시즌으로 모델과 보정을 선택했으므로 2025 공개 점수가 반드시 725점 또는 1,000점이 된다는 뜻은 아니다. 다만 공식 baseline보다 높은 최근 시즌 로컬 성능과 올바른 제출 실행 경로를 함께 확인한 후보이다.
+
 ## 📈 노트북 그래프 해석
 
 종합 비교 그래프는 위에 바로 표시하고, 세부 그래프는 필요한 내용만 펼쳐 본다.
@@ -463,6 +506,7 @@ python -m pip install -r requirements.txt
 3. `notebooks/01_v0_logistic_regression.ipynb`를 실행한다.
 4. `notebooks/02_v1_feature_model.ipynb`를 실행한다.
 5. `notebooks/03_v2_optuna.ipynb`에서 스모크 결과와 정식 실행 방법을 확인한다.
+6. `notebooks/04_v3_ensemble_calibration.ipynb`에서 이슈 6 비교와 선택 근거를 확인한다.
 
 ### 자동 테스트
 
@@ -470,7 +514,7 @@ python -m pip install -r requirements.txt
 python -m pytest -q
 ```
 
-현재 결과는 `24 passed`이며, `numexpr`와 `bottleneck` 관련 2개 경고는 Pandas 권장 버전 안내이다.
+현재 결과는 `29 passed`이며, `numexpr`와 `bottleneck` 관련 2개 경고는 Pandas 권장 버전 안내이다.
 
 </details>
 

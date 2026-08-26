@@ -6,10 +6,15 @@ import pytest
 
 from src.features import build_feature_groups, build_features
 from src.modeling import (blend_predictions, encode_categories_from_training,
+                          apply_logit_intercept,
+                          find_best_logit_intercept,
+                          find_best_simplex_weights,
+                          find_best_two_model_weight,
                           make_config_fingerprint, make_recency_weights,
                           make_temporal_folds, shrink_probabilities,
                           summarize_tuning_briers, time_holdout_split,
-                          weighted_season_score)
+                          weighted_probability_ensemble,
+                          weighted_season_score, positive_class_probability)
 from src.utils import (EXPERIMENT_COLUMNS, brier_score, brier_skill_score,
                        evaluate_predictions, make_calibration_table,
                        record_experiment, save_submission, summarize_fold_scores,
@@ -162,6 +167,73 @@ def test_encode_categories_from_training():
     assert encoded_train["value"].tolist() == train["value"].tolist()
     with pytest.raises(ValueError, match="컬럼과 순서"):
         encode_categories_from_training(train, valid[["value", "category"]], ["category"])
+
+
+# 모델 classes_ 순서와 무관한 정답 클래스 1 확률 선택 확인
+def test_positive_class_probability():
+    class DummyModel:
+        classes_ = np.array([1, 0])
+
+        def predict_proba(self, X):
+            return np.array([[0.7, 0.3], [0.2, 0.8]])
+
+    np.testing.assert_allclose(
+        positive_class_probability(DummyModel(), [[1], [2]]),
+        [0.7, 0.2],
+    )
+
+
+# 비음수 합계 1 앙상블과 잘못된 가중치 거부 확인
+def test_weighted_probability_ensemble():
+    probability = weighted_probability_ensemble(
+        {"rf": [0.2, 0.8], "lgbm": [0.4, 0.6]},
+        {"rf": 0.25, "lgbm": 0.75},
+    )
+    np.testing.assert_allclose(probability, [0.35, 0.65])
+    with pytest.raises(ValueError, match="합은 1"):
+        weighted_probability_ensemble(
+            {"rf": [0.2], "lgbm": [0.4]},
+            {"rf": 0.2, "lgbm": 0.2},
+        )
+
+
+# Brier 최소 두 모델 가중치의 약한 모델 제외 확인
+def test_find_best_two_model_weight():
+    result = find_best_two_model_weight(
+        [0, 1, 0, 1],
+        [0.1, 0.9, 0.2, 0.8],
+        [0.4, 0.6, 0.4, 0.6],
+        step=0.1,
+    )
+    assert result["first_weight"] == 1.0
+
+
+# 여러 모델 연속 가중치에서 약한 예측의 0 가중치 허용 확인
+def test_find_best_simplex_weights():
+    result = find_best_simplex_weights(
+        [0, 1, 0, 1],
+        {
+            "strong": [0.1, 0.9, 0.2, 0.8],
+            "weak": [0.5, 0.5, 0.5, 0.5],
+            "reverse": [0.9, 0.1, 0.8, 0.2],
+        },
+    )
+    assert result["weights"]["strong"] > 0.99
+    assert result["weights"]["reverse"] < 1e-6
+
+
+# logit 절편의 확률 이동과 최적 편향 감소 확인
+def test_logit_intercept_calibration():
+    shifted = apply_logit_intercept([0.4, 0.6], intercept=-0.2)
+    assert shifted.mean() < 0.5
+    result = find_best_logit_intercept(
+        [0, 0, 1, 0],
+        [0.4, 0.5, 0.6, 0.5],
+        lower=-0.5,
+        upper=0.0,
+        step=0.01,
+    )
+    assert result["intercept"] < 0
 
 
 # 피처 생성 후 행·식별자 순서와 원본 불변 확인
