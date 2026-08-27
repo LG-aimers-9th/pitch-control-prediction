@@ -19,6 +19,7 @@ from scripts.issue19_optuna_features import (
     FEATURE_GROUPS,
     enqueue_feature_anchor_trials,
     enqueue_v9_baseline_trial,
+    make_fold_scoring_mask,
     make_fold_masks,
     make_stability_objective_score,
     select_feature_columns,
@@ -225,3 +226,10 @@ def test_conditional_history_uses_only_previous_training_targets():
     assert encoded_valid.loc[0, "pitcher_count_history_rate"] == pytest.approx(0.5)
     assert encoded_train["row_id"].tolist() == ["A", "B", "C"]
     assert encoded_valid["row_id"].tolist() == ["V"]
+
+
+# 2023 체제 단절 Fold의 R리그 전용 채점 확인
+def test_2023_fold_scores_only_regular_league():
+    valid = pd.DataFrame({"game_type": [0, 1, 0, 1]})
+    assert make_fold_scoring_mask("2023_full", valid).tolist() == [True, False, True, False]
+    assert make_fold_scoring_mask("2024_full", valid).tolist() == [True, True, True, True]

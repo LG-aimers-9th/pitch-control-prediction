@@ -149,6 +149,7 @@ FEATURE_GROUPS = {
 OPTUNA_DIR = PROJECT_ROOT / "outputs" / "optuna"
 RESULT_PATH = PROJECT_ROOT / "outputs" / "issue19_optuna_summary.json"
 TRIAL_PATH = PROJECT_ROOT / "outputs" / "issue19_optuna_trials.csv"
+PRESSURE_CONFIRM_PATH = PROJECT_ROOT / "outputs" / "issue19_pressure_full.json"
 
 
 # 명령행 실행 설정 정의
@@ -161,6 +162,11 @@ def parse_args():
         "--include-reference-fold",
         action="store_true",
         help="2022_full 결과를 참고용으로만 추가 계산",
+    )
+    parser.add_argument(
+        "--confirm-pressure",
+        action="store_true",
+        help="전체 데이터에서 V9와 압박 피처만 비교",
     )
     return parser.parse_args()
 
@@ -359,6 +365,20 @@ def make_blind_calibrated_predictions(model, train_features, valid_features, fea
     return apply_logit_intercept(raw_valid, offset), float(offset)
 
 
+# 리그 체제 단절을 반영한 Fold별 채점 행 선택
+def make_fold_scoring_mask(fold_name, valid_features):
+    """2023은 정상적으로 이어진 R리그만, 나머지 Fold는 전체 행을 채점한다."""
+    if fold_name not in DECISION_FOLDS:
+        raise ValueError(f"지원하지 않는 의사결정 Fold입니다: {fold_name}")
+    if fold_name == "2023_full":
+        mask = valid_features["game_type"].to_numpy() == 0
+    else:
+        mask = np.ones(len(valid_features), dtype=bool)
+    if not np.any(mask):
+        raise ValueError(f"{fold_name} 채점 대상 행이 없습니다.")
+    return mask
+
+
 # 한 고정 설정의 모든 Fold Brier 계산
 def evaluate_configuration(fold_payloads, feature_columns, params, threads):
     """동일한 피처와 CatBoost 설정을 모든 의사결정 Fold에서 평가한다."""
@@ -391,7 +411,11 @@ def evaluate_configuration(fold_payloads, feature_columns, params, threads):
         probability, offset = make_blind_calibrated_predictions(
             model, train_features, valid_features, feature_columns
         )
-        fold_briers[fold_name] = brier_score(valid_features[TARGET_COL], probability)
+        scoring_mask = make_fold_scoring_mask(fold_name, valid_features)
+        fold_briers[fold_name] = brier_score(
+            valid_features.loc[scoring_mask, TARGET_COL],
+            probability[scoring_mask],
+        )
         fold_offsets[fold_name] = offset
         del model, probability
         gc.collect()
@@ -418,9 +442,9 @@ def suggest_params(trial, mode):
 def prepare_study(mode, experiment_config):
     """실험 설정이 같은 SQLite study만 안전하게 생성하거나 재개한다."""
     OPTUNA_DIR.mkdir(parents=True, exist_ok=True)
-    database_path = OPTUNA_DIR / f"issue19_{mode}_v3.db"
+    database_path = OPTUNA_DIR / f"issue19_{mode}_v4.db"
     study = optuna.create_study(
-        study_name=f"issue19_v9_features_{mode}_v3",
+        study_name=f"issue19_v9_features_{mode}_v4",
         storage=f"sqlite:///{database_path.resolve()}",
         direction="minimize",
         sampler=optuna.samplers.TPESampler(seed=SEED),
@@ -437,7 +461,7 @@ def prepare_study(mode, experiment_config):
     finished_trials = sum(trial.state.is_finished() for trial in study.trials)
     if finished_trials:
         study = optuna.load_study(
-            study_name=f"issue19_v9_features_{mode}_v3",
+            study_name=f"issue19_v9_features_{mode}_v4",
             storage=storage,
             sampler=optuna.samplers.TPESampler(seed=SEED + finished_trials),
             pruner=optuna.pruners.MedianPruner(n_startup_trials=3, n_warmup_steps=1),
@@ -603,6 +627,43 @@ def main():
     )
     print("V9 기준 Fold Brier:", baseline_briers, flush=True)
 
+    # Pilot best인 압박 피처의 전체 데이터 단독 재검증
+    if args.confirm_pressure:
+        pressure_columns = select_feature_columns(
+            v9_columns,
+            {"pressure": True},
+        )
+        pressure_briers, pressure_offsets = evaluate_configuration(
+            fold_payloads,
+            pressure_columns,
+            V9_BASELINE_PARAMS,
+            args.threads,
+        )
+        confirmation = {
+            "mode": args.mode,
+            "feature_count": len(pressure_columns),
+            "baseline_briers": baseline_briers,
+            "pressure_briers": pressure_briers,
+            "delta_x100k": {
+                name: (pressure_briers[name] - baseline_briers[name]) * 100000.0
+                for name in DECISION_FOLDS
+            },
+            "objective": make_stability_objective_score(
+                pressure_briers,
+                baseline_briers,
+                len(pressure_columns) - len(v9_columns),
+            ),
+            "baseline_offsets": baseline_offsets,
+            "pressure_offsets": pressure_offsets,
+        }
+        PRESSURE_CONFIRM_PATH.parent.mkdir(parents=True, exist_ok=True)
+        PRESSURE_CONFIRM_PATH.write_text(
+            json.dumps(confirmation, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        print(json.dumps(confirmation, ensure_ascii=False, indent=2), flush=True)
+        return
+
     experiment_config = {
         "mode": args.mode,
         "decision_folds": list(DECISION_FOLDS),
@@ -610,7 +671,7 @@ def main():
         "rows_per_season": setting["rows_per_season"],
         "v9_feature_count": len(v9_columns),
         "feature_groups": FEATURE_GROUPS,
-        "search_space_version": 3,
+        "search_space_version": 4,
     }
     study, database_path = prepare_study(args.mode, experiment_config)
     if not study.trials:
