@@ -3,6 +3,7 @@
 import numpy as np
 
 from scripts.issue21_oof_residual import candidate_score
+from scripts.issue22_residual_refinement import reliability_weight
 
 
 def test_residual_correction_applies_only_through_cutoff_month():
@@ -38,3 +39,11 @@ def test_residual_correction_is_row_independent():
     )
 
     assert np.allclose(together, separate)
+
+
+def test_soft_100_reliability_is_bounded_and_increases_with_history():
+    weights = reliability_weight(np.array([0, 100, 1000]), "soft_100")
+
+    assert np.allclose(weights[:2], [0.5, 0.75])
+    assert 0.75 < weights[2] < 1.0
+    assert np.all(np.diff(weights) > 0)
