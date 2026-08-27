@@ -511,6 +511,8 @@ Linear SVM은 V9와 예측 상관이 `0.175`로 낮았지만 단독 Brier가 크
 
 추가로 450-tree V9 2-seed 모델을 학습했다. 단독 사용은 2024에서 악화됐으나 안정형 6-seed 90%와 10% 혼합하면 안정형 대비 `2023 -0.45`, `2024 전체 -0.14`, `2024 후반 -0.02`로 모두 소폭 개선됐다.
 
+이 10% 도전형은 공개 리더보드에서 **991점**을 기록해 기존 V9의 **988.9368점**을 넘어섰다.
+
 - 안정형 제출: `submissions/submission_issue19_v9_seed6.zip`
 - 도전형 제출: `submissions/submission_issue19_v9_capacity_blend.zip`
 - 두 ZIP 모두 `model/`, `requirements.txt`, `script.py` 구조와 독립 추론을 확인했다.
