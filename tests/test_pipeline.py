@@ -7,9 +7,11 @@ import pytest
 from src.features import build_feature_groups, build_features
 from src.modeling import (blend_predictions, encode_categories_from_training,
                           apply_logit_intercept,
+                          estimate_robust_target_rate,
                           find_best_logit_intercept,
                           find_best_simplex_weights,
                           find_best_two_model_weight,
+                          find_logit_offset_for_mean,
                           make_config_fingerprint, make_recency_weights,
                           make_temporal_folds, shrink_probabilities,
                           summarize_tuning_briers, time_holdout_split,
@@ -234,6 +236,28 @@ def test_logit_intercept_calibration():
         step=0.01,
     )
     assert result["intercept"] < 0
+
+
+# 시즌·월 로버스트 목표 추정과 학습 예측 평균 offset 확인
+def test_robust_target_and_blind_offset():
+    rows = []
+    for season, rate in ((2021, 0.55), (2022, 0.53), (2023, 0.51)):
+        for month in (3, 4):
+            for index in range(100):
+                rows.append(
+                    {
+                        "season": season,
+                        "game_month": month,
+                        "control_success": int(index < rate * 100),
+                    }
+                )
+    frame = pd.DataFrame(rows)
+    result = estimate_robust_target_rate(frame, target_year=2024)
+    assert result["mode"] == "extrap"
+    assert 0.47 < result["target_rate"] < 0.51
+    probability = np.array([0.45, 0.50, 0.55])
+    offset = find_logit_offset_for_mean(probability, 0.48)
+    assert np.isclose(apply_logit_intercept(probability, offset).mean(), 0.48)
 
 
 # 피처 생성 후 행·식별자 순서와 원본 불변 확인

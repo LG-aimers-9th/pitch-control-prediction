@@ -1,11 +1,134 @@
 """시간 검증, 튜닝과 앙상블에 사용하는 공통 함수."""
 
 import hashlib
+import itertools
 import json
 
 import numpy as np
 import pandas as pd
 from scipy.optimize import minimize
+
+
+# 중앙값 기반의 이상치에 강한 직선 추세 계산
+def theil_sen_line(x, y):
+    """모든 두 점 기울기의 중앙값으로 로버스트 기울기와 절편을 반환한다."""
+    x = np.asarray(x, dtype=float)
+    y = np.asarray(y, dtype=float)
+    if x.ndim != 1 or y.ndim != 1 or x.size != y.size or x.size == 0:
+        raise ValueError("Theil-Sen 입력은 같은 길이의 비어 있지 않은 1차원이어야 합니다.")
+    if not np.isfinite(x).all() or not np.isfinite(y).all():
+        raise ValueError("Theil-Sen 입력은 유한해야 합니다.")
+    slopes = [
+        (y[j] - y[i]) / (x[j] - x[i])
+        for i, j in itertools.combinations(range(len(x)), 2)
+        if x[j] != x[i]
+    ]
+    if not slopes:
+        return 0.0, float(np.median(y))
+    slope = float(np.median(slopes))
+    intercept = float(np.median(y - slope * x))
+    return slope, intercept
+
+
+# 시즌 효과와 월 효과의 가중 backfitting 분리
+def fit_season_month_effects(grouped, iterations=100):
+    """시즌·월별 성공률에서 전체 평균, 시즌 효과와 월 효과를 분리한다."""
+    required = {"season", "game_month", "rate", "n"}
+    if not isinstance(grouped, pd.DataFrame) or grouped.empty:
+        raise ValueError("시즌·월 효과 입력은 비어 있지 않은 DataFrame이어야 합니다.")
+    missing = sorted(required - set(grouped.columns))
+    if missing:
+        raise ValueError(f"시즌·월 효과 컬럼이 부족합니다: {missing}")
+    seasons = sorted(grouped["season"].unique())
+    months = sorted(grouped["game_month"].unique())
+    season_effect = {season: 0.0 for season in seasons}
+    month_effect = {month: 0.0 for month in months}
+    overall = float(np.average(grouped["rate"], weights=grouped["n"]))
+    for _ in range(iterations):
+        for season in seasons:
+            subset = grouped[grouped["season"] == season]
+            residual = (
+                subset["rate"].to_numpy()
+                - overall
+                - subset["game_month"].map(month_effect).to_numpy()
+            )
+            season_effect[season] = float(
+                np.average(residual, weights=subset["n"].to_numpy())
+            )
+        for month in months:
+            subset = grouped[grouped["game_month"] == month]
+            residual = (
+                subset["rate"].to_numpy()
+                - overall
+                - subset["season"].map(season_effect).to_numpy()
+            )
+            month_effect[month] = float(
+                np.average(residual, weights=subset["n"].to_numpy())
+            )
+    return overall, season_effect, month_effect
+
+
+# 학습 시즌만 사용하는 다음 시즌 성공률 로버스트 추정
+def estimate_robust_target_rate(
+    frame,
+    target_year,
+    target_months=tuple(range(3, 11)),
+    target_column="control_success",
+):
+    """연도·월 효과를 분리하고 Theil-Sen 연도 추세로 미래 성공률을 추정한다."""
+    required = {"season", "game_month", target_column}
+    if not isinstance(frame, pd.DataFrame) or frame.empty:
+        raise ValueError("목표 성공률 입력은 비어 있지 않은 DataFrame이어야 합니다.")
+    missing = sorted(required - set(frame.columns))
+    if missing:
+        raise ValueError(f"목표 성공률 컬럼이 부족합니다: {missing}")
+    grouped = (
+        frame.groupby(["season", "game_month"])[target_column]
+        .agg(n="size", rate="mean")
+        .reset_index()
+    )
+    overall, season_effect, month_effect = fit_season_month_effects(grouped)
+    seasons = sorted(season_effect)
+    if target_year in season_effect:
+        target_season_effect = season_effect[target_year]
+        mode = "direct"
+    else:
+        slope, intercept = theil_sen_line(
+            seasons,
+            [season_effect[season] for season in seasons],
+        )
+        target_season_effect = slope * target_year + intercept
+        mode = "extrap"
+    month_weights = frame.groupby("game_month").size().reindex(target_months, fill_value=1.0)
+    target_month_effect = float(
+        np.average(
+            [month_effect.get(month, 0.0) for month in target_months],
+            weights=month_weights.to_numpy(),
+        )
+    )
+    target_rate = float(np.clip(overall + target_season_effect + target_month_effect, 0, 1))
+    return {"target_rate": target_rate, "mode": mode}
+
+
+# 고정 logit 절편으로 맞출 수 있는 평균 확률 계산
+def find_logit_offset_for_mean(probabilities, target_mean):
+    """학습 예측 평균을 목표 평균에 맞추는 고정 logit 절편을 이분 탐색한다."""
+    probabilities = np.asarray(probabilities, dtype=float)
+    if probabilities.ndim != 1 or probabilities.size == 0:
+        raise ValueError("offset 입력 확률은 비어 있지 않은 1차원이어야 합니다.")
+    if not np.isfinite(probabilities).all() or np.any((probabilities < 0) | (probabilities > 1)):
+        raise ValueError("offset 입력 확률은 유한한 0~1 값이어야 합니다.")
+    if not np.isscalar(target_mean) or not 0 < float(target_mean) < 1:
+        raise ValueError("offset 목표 평균은 0과 1 사이 숫자여야 합니다.")
+    lower, upper = -8.0, 8.0
+    for _ in range(60):
+        midpoint = (lower + upper) / 2
+        shifted_mean = apply_logit_intercept(probabilities, midpoint).mean()
+        if shifted_mean < float(target_mean):
+            lower = midpoint
+        else:
+            upper = midpoint
+    return float((lower + upper) / 2)
 
 
 # 이진 분류 모델에서 정답 1에 해당하는 확률 열 선택
