@@ -14,7 +14,9 @@
 | [#6](https://github.com/LG-aimers-9th/pitch-control-prediction/issues/6) | V5·V6 | 공식 기준 감사·세 모델 비교·확률 보정 | 2024 BSS 725.8·제출 ZIP 검증 | ✅ 구현 완료 |
 | [#7](https://github.com/LG-aimers-9th/pitch-control-prediction/issues/7) | Final | 전체 재학습과 최종 제출 | 재현성·제출 검사 통과 | 📝 예정 |
 | [#17](https://github.com/LG-aimers-9th/pitch-control-prediction/issues/17) | V9+ | 공개 988~990점 V9 재현·커리어 피처·seed 앙상블 | 2024 BSS 799.8·독립 ZIP 추론 통과 | ✅ 구현 완료 |
-| [#19](https://github.com/LG-aimers-9th/pitch-control-prediction/issues/19) | V10 | V9 고정 기준·피처 그룹·안정성 Optuna | pilot 17회·Trackman 매칭 감사 | 🚧 진행 중 |
+| [#19](https://github.com/LG-aimers-9th/pitch-control-prediction/issues/19) | V10 | V9 고정 기준·피처 그룹·안정성 Optuna | 도전형 공개 991점·독립 ZIP 검증 | ✅ 완료 |
+| 신규 브랜치 | V11 | 991점 기준 시간 OOF 잔차 교정 | 공개 995점·2024 R 6.19 개선 | ✅ 완료 |
+| 신규 브랜치 | V12 | 잔차 seed·강도·월·투수 신뢰도 통합 | 2023 7~10월 11.70 개선 | 🚧 제출 확인 중 |
 
 ### 🎯 현재 기준 성능
 
@@ -30,6 +32,9 @@
 | Issue 17 기존 V9 재현 | 0.247919 | 0.688970 | **0.550798** | 92 | 공개 988~990점 기반 |
 | Issue 17 B+ seed 1 | 0.247889 | 0.688910 | 0.550501 | 117 | 커리어 피처 추가 |
 | Issue 17 선택형 앙상블 + 보정 | **0.247809** | **0.688748** | 0.550761 | 92·117 | ✅ 새 제출 후보 |
+| V10 450-tree 10% 도전형 | - | - | - | 92 | 공개 **991점** |
+| V11 OOF 잔차 교정 | 기준 대비 **-0.0000619** (2024 R) | - | - | 기준 + 잔차 | ✅ 새 제출 후보 |
+| V12 잔차 통합 고도화 | 기준 대비 **-0.0001170** (2023 7~10월 R) | - | - | 기준 + 2-seed 잔차 | ✅ 새 제출 후보 |
 
 > 현재 최근 시즌 로컬 기준은 이슈 17의 **Brier Score 0.247809, BSS 799.8**이다. 기존 V9의 공개 점수는 약 988~990점이지만, 개선 모델의 공개 점수는 실제 제출 후 확인한다.
 
@@ -45,6 +50,8 @@
 - [이슈 6 · 모델 감사와 선택형 앙상블](#-이슈-6--모델-감사와-선택형-앙상블)
 - [이슈 17 · 990점 V9 재현과 커리어 앙상블](#-이슈-17--990점-v9-재현과-커리어-앙상블)
 - [이슈 19 · V9 기반 안정성 Optuna](#-이슈-19--v9-기반-안정성-optuna)
+- [V11 · 시간 OOF 잔차 교정](#-v11--시간-oof-잔차-교정)
+- [V12 · 잔차 교정 통합 고도화](#-v12--잔차-교정-통합-고도화)
 - [노트북 그래프 해석](#-노트북-그래프-해석)
 - [실행 방법](#-실행-방법)
 - [공통 개발 원칙](#-공통-개발-원칙)
@@ -96,7 +103,9 @@ pitch-control-prediction/
 │   ├── 02_v1_feature_model.ipynb        # 이슈 4
 │   ├── 03_v2_optuna.ipynb               # 이슈 5
 │   ├── 04_v3_ensemble_calibration.ipynb # 이슈 6
-│   └── 05_final_submission.ipynb        # 이슈 7
+│   ├── 05_final_submission.ipynb        # 이슈 7
+│   ├── 06_v11_oof_residual_correction.ipynb # V11 잔차 교정 발전 기록
+│   └── 07_v12_residual_refinement.ipynb      # V12 네 가지 통합 고도화
 ├── src/
 │   ├── utils.py                         # 로딩·평가·기록·제출 검사
 │   ├── features.py                      # 피처 생성과 정합성 검사
@@ -112,7 +121,11 @@ pitch-control-prediction/
 │   ├── issue6_ensemble.py                # 이슈 6 모델 비교·가중치·보정·ZIP 생성
 │   ├── issue17_v9_reproduction.py        # V9 재현·B+ 비교·최종 ZIP 생성
 │   ├── issue19_optuna_features.py         # 안정성 목적함수 기반 피처·설정 탐색
-│   └── issue19_trackman_audit.py          # 익명 투수 ID 매칭 신뢰성 감사
+│   ├── issue19_trackman_audit.py          # 익명 투수 ID 매칭 신뢰성 감사
+│   ├── issue21_oof_residual.py             # 시간 OOF 잔차 교정 검증
+│   ├── issue21_build_residual_submission.py # V11 제출 ZIP 생성
+│   ├── issue22_residual_refinement.py        # V12 통합 잔차 검증
+│   └── issue22_build_refined_submission.py  # V12 제출 ZIP 생성
 ├── docs/images/                         # README 그래프
 ├── outputs/                             # 실험 결과 · Git 제외
 └── submissions/                         # 제출 파일 · Git 제외
@@ -526,6 +539,45 @@ Linear SVM은 V9와 예측 상관이 `0.175`로 낮았지만 단독 Brier가 크
 - 잘못 연결한 물리 피처가 큰 잡음을 만들 수 있으므로 현재 Trackman 조인은 제외한다.
 
 > Pilot의 역할은 작은 표본에서 최종 모델을 고르는 것이 아니라, 나쁜 피처를 전체 실험 전에 제거하는 것이다. 현재까지는 기존 V9가 best로 유지된다.
+
+## 🎯 V11 · 시간 OOF 잔차 교정
+
+공개 991점 도전형을 교체하지 않고, 시간 OOF에서 기준 모델이 반복적으로 과대·과소 예측하는 패턴만 CatBoostRegressor로 학습한다.
+
+- 학습 정답은 `control_success - OOF 기준 확률`이며 평균을 제거한다.
+- 2023 OOF R리그로 학습하고 2024 R리그에서 검증한다.
+- F리그는 체제 단절 때문에 기준 예측을 그대로 유지한다.
+- 2024 후반 악화를 막기 위해 R리그 3~8월에만 고정 교정을 적용한다.
+- 최종 설정은 depth 4, 180 trees, learning rate 0.03, L2 60, 교정 강도 0.50이다.
+
+| 검증 구간 | 991점 기준 대비 Brier 변화 ×100,000 ↓ |
+|---|---:|
+| 2023 7~10월 R리그 | -9.33 |
+| 2024 전체 R리그 | -6.19 |
+| 2024 9~10월 R리그 | 0.00 |
+
+발전 과정은 `notebooks/06_v11_oof_residual_correction.ipynb`에 기록한다. 제출 후보는 `submissions/submission_issue21_v11_oof_residual.zip`이며, test 행 간 집계 없이 각 행의 피처와 기준 확률만 사용한다.
+
+V11은 공개 리더보드에서 **995점**을 기록해 V10 도전형의 991점을 다시 개선했다.
+
+## 🚀 V12 · 잔차 교정 통합 고도화
+
+V11의 유효성이 공개 점수로 확인된 뒤 네 가지 확장을 하나의 모델에서 함께 탐색했다.
+
+- 교정 강도 `0.40~0.70`
+- 7월·8월 월 게이트
+- 잔차 CatBoost seed 1~3개 평균
+- 투수 누적 표본 수 기반 신뢰도 게이트
+
+선택 결과는 잔차 seed 42·73 평균, alpha `0.60`, 8월 게이트, soft-100 신뢰도다. soft-100은 투수 누적 표본 수 `n`에 대해 `0.5 + 0.5 × n/(n+100)`으로 교정 강도를 완화한다.
+
+| 검증 구간 | 995점 V11 기준 모델 대비 Brier 변화 ×100,000 ↓ |
+|---|---:|
+| 2023 7~10월 R리그 | -11.70 |
+| 2024 전체 R리그 | -5.25 |
+| 2024 9~10월 R리그 | 0.00 |
+
+발전 과정은 `notebooks/07_v12_residual_refinement.ipynb`에 기록하며, 최종 단일 제출은 `submissions/submission_issue22_v12_residual_refined.zip`이다.
 
 ## 📈 노트북 그래프 해석
 

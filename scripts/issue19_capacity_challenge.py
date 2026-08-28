@@ -27,6 +27,7 @@ ITERATIONS = 450
 SEEDS = (11, 29)
 BLEND_WEIGHTS = (0.10, 0.20, 0.30, 0.50, 1.0)
 RESULT_PATH = PROJECT_ROOT / "outputs" / "issue19_capacity_challenge.json"
+OOF_PATH = PROJECT_ROOT / "outputs" / "issue21_v11_baseline_oof.csv"
 
 
 def main():
@@ -35,6 +36,7 @@ def main():
     stable = pd.read_csv(PROJECT_ROOT / "outputs" / "issue19_seed_ensemble_predictions.csv")
     stable = stable[stable["seed_count"] == 6]
     results = []
+    oof_frames = []
 
     for fold_name, mask_factory in FOLDS.items():
         train_mask, valid_mask = mask_factory(train)
@@ -81,6 +83,17 @@ def main():
         stable_brier = brier_score(y[score_mask], stable_probability[score_mask])
         for weight in BLEND_WEIGHTS:
             probability = (1.0 - weight) * stable_probability + weight * challenge
+            if weight == 0.10:
+                oof_frames.append(
+                    pd.DataFrame(
+                        {
+                            ID_COL: stable_fold[ID_COL],
+                            "fold": fold_name,
+                            TARGET_COL: y,
+                            "baseline_probability": probability,
+                        }
+                    )
+                )
             row = {
                 "fold": fold_name,
                 "challenge_weight": weight,
@@ -102,6 +115,9 @@ def main():
 
     payload = {"iterations": ITERATIONS, "seeds": list(SEEDS), "results": results}
     RESULT_PATH.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    pd.concat(oof_frames, ignore_index=True).to_csv(
+        OOF_PATH, index=False, encoding="utf-8-sig"
+    )
     print(json.dumps(payload, ensure_ascii=False, indent=2))
 
 
