@@ -19,6 +19,7 @@
 | 신규 브랜치 | V12 | 잔차 seed·강도·월·투수 신뢰도 통합 | 2023 7~10월 11.70 개선 | 🚧 제출 확인 중 |
 | 신규 브랜치 | V13 | 평균 보존 R/F 리그 간격 보정 | Public 988점 | ❌ 실전 실패·폐기 |
 | 신규 브랜치 | V14 복구 | CatBoost 6시드 + 멀티태스크 NN 5시드 | Public 1012.83점 | ✅ 현재 안전 기준 |
+| 신규 브랜치 | V15 FM | V14 + R리그 전용 Factorization Machine | 2023·2024 R 동시 개선 | 🧪 10% 안전형·20% 도전형 |
 
 ### 🎯 현재 기준 성능
 
@@ -54,6 +55,7 @@
 - [이슈 19 · V9 기반 안정성 Optuna](#-이슈-19--v9-기반-안정성-optuna)
 - [V11 · 시간 OOF 잔차 교정](#-v11--시간-oof-잔차-교정)
 - [V12 · 잔차 교정 통합 고도화](#-v12--잔차-교정-통합-고도화)
+- [Issue 25 · V15 Factorization Machine](#-issue-25--v15-factorization-machine)
 - [노트북 그래프 해석](#-노트북-그래프-해석)
 - [실행 방법](#-실행-방법)
 - [공통 개발 원칙](#-공통-개발-원칙)
@@ -607,6 +609,23 @@ V11의 유효성이 공개 점수로 확인된 뒤 네 가지 확장을 하나�
 
 단일 2024 fold에서 큰 후보를 다시 제출하지 않는 것이 V13 실패의 직접적인 교훈이다. 후속 도전은 두 시간 fold 동시 개선 또는 실전 검증된 구조만 채택한다. 분석은 `notebooks/09_v14_recovery_and_challengers.ipynb`, 복구 검증은 `scripts/issue24_recover_v14.py`에 기록한다.
 
+## 🧬 Issue 25 · V15 Factorization Machine
+
+V14의 CatBoost·신경망과 다른 귀납편향을 추가하기 위해 범주형 one-hot과 핵심 수치형 24개 사이의 2차 상호작용을 rank 8 Factorization Machine으로 학습했다. 전체 학습은 147만 행, 1,688개 sparse 피처, 2 epoch이며 기존 V14 모델과 보정값은 변경하지 않는다.
+
+F리그는 2024 검증에서 분포 반전이 확인되어 V14 예측을 완전히 보존하고, FM은 `game_type=R` 행에만 적용한다.
+
+| V14의 CatBoost 단독 기준 대비 | 10% 혼합 | 20% 혼합 |
+|---|---:|---:|
+| 2023 R 점수 변화 | +16.81 | +29.41 |
+| 2024 R 점수 변화 | +7.40 | +9.94 |
+| 2024 전체 점수 변화 | +6.53 | +8.77 |
+| F리그 예측 변화 | 0 | 0 |
+
+검증 기준이 V14 전체 앙상블이 아니라 V14와 동일 피처의 **CatBoost 단독**이라는 점이 핵심 제한이다. 기존 NN과 FM의 이득이 일부 겹칠 수 있으므로 첫 제출은 10% 안전형을 권장하고, 20%는 공개 점수 확인 후 쓰는 도전형으로 둔다. 두 ZIP 모두 5행 독립 실행, 역순 행 독립성(최대 차이 0), F리그 V14 동일성(최대 차이 0)을 통과했다.
+
+재현 코드는 `scripts/issue25_factorization_challenger.py`, 전체 학습은 `scripts/issue25_train_factorization_final.py`, ZIP 생성은 `scripts/issue25_build_factorization_submission.py`, 분석은 `notebooks/10_v15_factorization_challenger.ipynb`에 기록한다.
+
 ## 📈 노트북 그래프 해석
 
 종합 비교 그래프는 위에 바로 표시하고, 세부 그래프는 필요한 내용만 펼쳐 본다.
@@ -728,7 +747,7 @@ python -m pip install -r requirements.txt
 python -m pytest -q
 ```
 
-현재 결과는 `29 passed`이며, `numexpr`와 `bottleneck` 관련 2개 경고는 Pandas 권장 버전 안내이다.
+현재 결과는 `60 passed`이며, `numexpr`·`bottleneck` 관련 경고는 Pandas 권장 버전 안내이다.
 
 </details>
 
