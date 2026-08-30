@@ -4,6 +4,7 @@
 .ipynb_checkpoints/
 __pycache__/
 .pytest_cache/
+catboost_info/
 *.py[cod]
 .venv/
 venv/
