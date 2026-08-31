@@ -658,6 +658,8 @@ V16의 실제 점수는 `989.8607034426`으로 확인됐다. V17은 사용자 �
 
 V18은 CatBoost ordered boosting, deep ensembles, TabM의 parameter-efficient ensembling, tabular tree/DL benchmark를 검토해 V14의 6 CatBoost + 5 NN을 보존하고 시간 OOF residual expert를 추가한다. 2023→2024 blind 검증에서 alpha 0.25가 V14 CatBoost component 대비 약 `+25.2`점 개선됐다. 추천/공격형 제출은 각각 alpha `0.25`/`0.50`이며 세부 근거는 `docs/issue28_v18_paper_ensemble.md`에 기록한다.
 
+V19는 V18에 OOF residual 계층형 platoon lookup을 추가한다. 투수×타자손, 투수×base, 팀×손, 손×count 계층을 Bayesian shrinkage하고 표본 100개 미만 셀은 무시한다. 2024 blind audit에서 lookup 단독 추가 이득은 약 `+7.65`점이었다. 세부 내용은 `docs/issue29_v19_mixture_lookup.md`에 기록한다.
+
 ## 📈 노트북 그래프 해석
 
 종합 비교 그래프는 위에 바로 표시하고, 세부 그래프는 필요한 내용만 펼쳐 본다.
