@@ -20,6 +20,7 @@
 | 신규 브랜치 | V13 | 평균 보존 R/F 리그 간격 보정 | Public 988점 | ❌ 실전 실패·폐기 |
 | 신규 브랜치 | V14 복구 | CatBoost 6시드 + 멀티태스크 NN 5시드 | Public 1012.83점 | ✅ 현재 안전 기준 |
 | 신규 브랜치 | V15 FM | V14 + R리그 전용 Factorization Machine | 2023·2024 R 동시 개선 | 🧪 10% 안전형·20% 도전형 |
+| 신규 브랜치 | V16 NN | 3-epoch AdamW·임베딩 정규화·교차 피처·5시드 | 4-fold 평균 +19.3 vs Cat | 🧪 새 제출 후보 |
 
 ### 🎯 현재 기준 성능
 
@@ -625,6 +626,33 @@ F리그는 2024 검증에서 분포 반전이 확인되어 V14 예측을 완전�
 검증 기준이 V14 전체 앙상블이 아니라 V14와 동일 피처의 **CatBoost 단독**이라는 점이 핵심 제한이다. 기존 NN과 FM의 이득이 일부 겹칠 수 있으므로 첫 제출은 10% 안전형을 권장하고, 20%는 공개 점수 확인 후 쓰는 도전형으로 둔다. 두 ZIP 모두 5행 독립 실행, 역순 행 독립성(최대 차이 0), F리그 V14 동일성(최대 차이 0)을 통과했다.
 
 재현 코드는 `scripts/issue25_factorization_challenger.py`, 전체 학습은 `scripts/issue25_train_factorization_final.py`, ZIP 생성은 `scripts/issue25_build_factorization_submission.py`, 분석은 `notebooks/10_v15_factorization_challenger.ipynb`에 기록한다.
+
+Public 결과에서 FM 20%는 **950점대**로 하락했다. 검증 기준이 CatBoost 단독이어서 V14의 NN과 중복되는 이득을 과대평가한 것이 주원인이다. V15는 실패 실험으로 보존하고 제출 후보에서 제외한다.
+
+## 🧠 Issue 26 · V16 정규화 신경망
+
+[딥러닝 모델 성능 개선 가이드](https://facerain.github.io/improve-dl-performance/)의 bias/variance 진단, 정규화, 모델 선택, 하이퍼파라미터, 최적화, 스케줄러, 교차검증과 앙상블 항목을 이 문제에 맞게 검증했다.
+
+- 6 epoch 과적합을 3 epoch 조기종료로 축소
+- Adam을 AdamW + cosine scheduler로 교체
+- 선수 임베딩 16→8차원, embedding dropout 0.15, MLP dropout 0.30
+- weight decay `2e-4`, numeric noise `0.015`, gradient clipping 적용
+- 최근 1/3/5경기 가속도, 시즌내 신뢰도, 투수-타자 폼 차이, 카운트·LI 교차 피처 13개 추가
+- 시드 5개 확률 평균과 V14 CatBoost 75% + V16 NN 25% 유지
+
+| 검증 구간 | V16 NN 25%의 CatBoost 대비 변화 |
+|---|---:|
+| 2024 전체 | +0.2 |
+| 2023 R | +55.4 |
+| 2024 7~10월 | +19.6 |
+| 2023 7~10월 R | +2.1 |
+| 평균 | **+19.3** |
+
+팀·시즌 제약을 추가한 Trackman 익명 ID 매칭도 다시 만들었다. 기존 검증의 breaking 구종비 상관 `0.37`을 고신뢰 매칭에서 `0.85~0.90`으로 높였지만, 시간 fold 점수는 `+2.24`에 그쳐 최종 ZIP에는 넣지 않았다.
+
+V16의 리더보드 기대치는 **1015~1025점(중앙 1019점)**이다. 1100점 이상이라고 주장할 검증 근거는 없으며, 1100에는 현재 V14 대비 약 +87점의 새로운 구조적 정보가 더 필요하다. 분석은 `notebooks/11_v16_regularized_nn.ipynb`에 기록한다.
+
+사용자가 제공한 `까꿍.pdf`의 제안도 후속 실측과 대조했다. PDF 작성 뒤 확보된 리더보드 두 점으로 2025 실제 평균 `0.4880`, 최적 offset `-0.0762`가 역산됐고 V14의 `-0.07484`는 이미 근접한다. 따라서 PDF의 0.479/0.489 offset 프로빙은 반복하지 않는다. R/F 격차 보정은 V13으로 실제 제출했으나 큰 폭으로 하락했고, recency weighting도 2023/2024 fold 부호가 갈려 제외했다. 반면 4-fold 고정, 행 독립 보정, `p_in_success` 신뢰도 활용과 Trackman 팀·시즌 매칭 재감사는 V16에 반영했다.
 
 ## 📈 노트북 그래프 해석
 
