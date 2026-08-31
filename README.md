@@ -660,6 +660,8 @@ V18은 CatBoost ordered boosting, deep ensembles, TabM의 parameter-efficient en
 
 V19는 V18에 OOF residual 계층형 platoon lookup을 추가한다. 투수×타자손, 투수×base, 팀×손, 손×count 계층을 Bayesian shrinkage하고 표본 100개 미만 셀은 무시한다. 2024 blind audit에서 lookup 단독 추가 이득은 약 `+7.65`점이었다. 세부 내용은 `docs/issue29_v19_mixture_lookup.md`에 기록한다.
 
+V19 실제 리더보드 점수는 **1026점**이다. 직전 최고로 확인된 submission7/V11의 `995.070568569`보다 약 `+30.93`점, V16의 `989.8607034426`보다 약 `+36.14`점 높다. 시간 OOF residual expert와 계층형 residual lookup을 기존 강한 CatBoost+NN 앙상블에 추가하는 방향이 실제 2025 데이터에도 전이됨을 확인했다.
+
 ## 📈 노트북 그래프 해석
 
 종합 비교 그래프는 위에 바로 표시하고, 세부 그래프는 필요한 내용만 펼쳐 본다.

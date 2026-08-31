@@ -19,3 +19,13 @@ or test target is read at inference.
 The 2024 blind transfer audit improved the V14 CatBoost component by 25.18 points
 with the V18 residual and a further approximately 7.65 points with the lookup
 at its standalone optimum. The final V19 alpha is 0.15 to limit transfer risk.
+
+## Actual leaderboard
+
+- V19: **1026**
+- Best confirmed submission7/V11: 995.070568569
+- Improvement: approximately +30.93 points
+
+The public result confirms that adding the time-OOF residual and hierarchical
+lookup experts transferred to 2025 substantially better than the failed model
+replacement experiments.
