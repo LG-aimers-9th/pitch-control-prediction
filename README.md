@@ -654,6 +654,14 @@ V16의 리더보드 기대치는 **1015~1025점(중앙 1019점)**이다. 1100점
 
 사용자가 제공한 `까꿍.pdf`의 제안도 후속 실측과 대조했다. PDF 작성 뒤 확보된 리더보드 두 점으로 2025 실제 평균 `0.4880`, 최적 offset `-0.0762`가 역산됐고 V14의 `-0.07484`는 이미 근접한다. 따라서 PDF의 0.479/0.489 offset 프로빙은 반복하지 않는다. R/F 격차 보정은 V13으로 실제 제출했으나 큰 폭으로 하락했고, recency weighting도 2023/2024 fold 부호가 갈려 제외했다. 반면 4-fold 고정, 행 독립 보정, `p_in_success` 신뢰도 활용과 Trackman 팀·시즌 매칭 재감사는 V16에 반영했다.
 
+V16의 실제 점수는 `989.8607034426`으로 확인됐다. V17은 사용자 제공 `submission7.zip`과 SHA-256이 동일한 V11(`995.070568569`)로 기준을 되돌리고, PDF의 2단계 교정·선형 혼합·platoon·표본 신뢰도 제안을 강정규화 Ridge 잔차 보정으로 통합한다. 세부 채택/제외 근거는 `docs/issue27_v17_pdf_audit.md`에 기록한다.
+
+V18은 CatBoost ordered boosting, deep ensembles, TabM의 parameter-efficient ensembling, tabular tree/DL benchmark를 검토해 V14의 6 CatBoost + 5 NN을 보존하고 시간 OOF residual expert를 추가한다. 2023→2024 blind 검증에서 alpha 0.25가 V14 CatBoost component 대비 약 `+25.2`점 개선됐다. 추천/공격형 제출은 각각 alpha `0.25`/`0.50`이며 세부 근거는 `docs/issue28_v18_paper_ensemble.md`에 기록한다.
+
+V19는 V18에 OOF residual 계층형 platoon lookup을 추가한다. 투수×타자손, 투수×base, 팀×손, 손×count 계층을 Bayesian shrinkage하고 표본 100개 미만 셀은 무시한다. 2024 blind audit에서 lookup 단독 추가 이득은 약 `+7.65`점이었다. 세부 내용은 `docs/issue29_v19_mixture_lookup.md`에 기록한다.
+
+V19 실제 리더보드 점수는 **1026점**이다. 직전 최고로 확인된 submission7/V11의 `995.070568569`보다 약 `+30.93`점, V16의 `989.8607034426`보다 약 `+36.14`점 높다. 시간 OOF residual expert와 계층형 residual lookup을 기존 강한 CatBoost+NN 앙상블에 추가하는 방향이 실제 2025 데이터에도 전이됨을 확인했다.
+
 ## 📈 노트북 그래프 해석
 
 종합 비교 그래프는 위에 바로 표시하고, 세부 그래프는 필요한 내용만 펼쳐 본다.
