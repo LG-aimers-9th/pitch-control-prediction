@@ -662,6 +662,8 @@ V19는 V18에 OOF residual 계층형 platoon lookup을 추가한다. 투수×타
 
 V19 실제 리더보드 점수는 **1026점**이다. 직전 최고로 확인된 submission7/V11의 `995.070568569`보다 약 `+30.93`점, V16의 `989.8607034426`보다 약 `+36.14`점 높다. 시간 OOF residual expert와 계층형 residual lookup을 기존 강한 CatBoost+NN 앙상블에 추가하는 방향이 실제 2025 데이터에도 전이됨을 확인했다.
 
+V20은 1026점 V19를 고정하고 residual CatBoost와 계층형 lookup의 가중치 및 적용 월을 2024 blind fold에서 공동 탐색했다. V19 설정의 로컬 이득 `+30.9253`이 실제 V11 대비 상승 `+30.93`과 거의 일치했으며, 추천형(`residual 0.45`, `lookup 0.15`, 7월 cutoff)은 로컬 이득을 `+42.0517`로 높였다. 단순 외삽 예상은 약 **1037점**이다. LightGBM, 신규 residual CatBoost, TabR식 k-NN retrieval, 더 세밀한 subgroup lookup은 추가 이득이 작거나 기존 expert와 중복되어 제외했다. 추천형과 도전형의 차이, 논문 조사 및 1100점 목표의 한계는 `docs/issue30_v20_research.md`에 기록한다.
+
 ## 📈 노트북 그래프 해석
 
 종합 비교 그래프는 위에 바로 표시하고, 세부 그래프는 필요한 내용만 펼쳐 본다.
@@ -783,7 +785,7 @@ python -m pip install -r requirements.txt
 python -m pytest -q
 ```
 
-현재 결과는 `60 passed`이며, `numexpr`·`bottleneck` 관련 경고는 Pandas 권장 버전 안내이다.
+현재 결과는 `71 passed`이며, `numexpr`·`bottleneck` 관련 경고는 Pandas 권장 버전 안내이다.
 
 </details>
 
